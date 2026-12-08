@@ -987,7 +987,7 @@ function buildHunterTabs(){
       '<div class="field"><label for="faceFType">' + esc_(W.ftype) + '</label><select id="faceFType" title="The character creator\'s Face Type: the Character Type\'s five presets. Picking one loads its face">' +
       [0, 1, 2, 3, 4].map(k => '<option value="' + k + '">Type ' + (k + 1) + '</option>').join('') + '</select></div>',
     skin: '<div class="field"><label>' + esc_(W.skin) + '</label><div id="skinPal" style="position:relative;touch-action:none;cursor:crosshair" title="The character creator\'s Skin Tone palette: click or drag">' +
-      '<img src="' + esc_(bust(FACE.skin)) + '" alt="" draggable="false" style="display:block;width:100%;height:110px;border-radius:4px">' +
+      '<img src="' + esc_(bust(assetUrl(FACE.skin))) + '" alt="" draggable="false" style="display:block;width:100%;height:110px;border-radius:4px">' +
       '<span id="skinDot" style="position:absolute;width:10px;height:10px;margin:-6px 0 0 -6px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;pointer-events:none"></span></div></div>' +
       range('skinX', W.x, 0, 255, 1, 'Skin Tone: across the palette') + range('skinY', W.y, 0, 255, 1, 'Skin Tone: down the palette') +
       range('faceAge', W.age, -1, 1, 0.01, "The character creator's Age: toward Young the face's smoother painted skin, toward Old its lined one (the game's own blend)", AGE_ENDS) +
