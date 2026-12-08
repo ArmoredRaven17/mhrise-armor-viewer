@@ -23,7 +23,7 @@ import { setBiasUnitsPerStep } from './base/render/material.js';
 import { PoseDriver } from './base/render/pose.js';
 import { playerBone, gidBonesOf } from './base/render/skeleton.js';
 import { createFloorGrid } from './base/render/grid.js';
-import { loadPiece, releasePiece, restoreBind, dyeShow, SKIN_K, bindFaceMaps, bindScalp, setAssetSites } from './render/piece.js?v=8';
+import { loadPiece, releasePiece, restoreBind, dyeShow, SKIN_K, bindFaceMaps, bindScalp, setAssetSites, assetUrl } from './render/piece.js?v=8';
 import * as adapter from './adapter.js?v=7';
 import { createLightingPanel } from './base/ui/lighting-panel.js';
 import { createEffectsPanel } from './base/ui/effects-panel.js';
@@ -1165,7 +1165,8 @@ if (FACE && FACE.maps && FACE.maps.paint){
     paintFaceValues();
   };
   im.onerror = () => noteError('the makeup map did not load');
-  im.src = bust(FACE.maps.paint);
+  im.crossOrigin = 'anonymous';                   // published, the map is on the texture site: its pixels are read below
+  im.src = bust(assetUrl(FACE.maps.paint));
 }
 // the skin tone map's pixels (the Skin Tone is one of them)
 if (FACE && FACE.skin){
@@ -1179,7 +1180,8 @@ if (FACE && FACE.skin){
     applyChara(); paintFaceRows();
   };
   im.onerror = () => noteError('the skin tone map did not load');
-  im.src = bust(FACE.skin);
+  im.crossOrigin = 'anonymous';
+  im.src = bust(assetUrl(FACE.skin));
 }
 // the Hunter panel's selects from the hunter's state
 function paintHunterRows(){
