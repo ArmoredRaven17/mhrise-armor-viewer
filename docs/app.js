@@ -23,7 +23,7 @@ import { setBiasUnitsPerStep } from './base/render/material.js';
 import { PoseDriver } from './base/render/pose.js';
 import { playerBone, gidBonesOf } from './base/render/skeleton.js';
 import { createFloorGrid } from './base/render/grid.js';
-import { loadPiece, releasePiece, restoreBind, dyeShow, SKIN_K, bindFaceMaps, bindScalp } from './render/piece.js?v=7';
+import { loadPiece, releasePiece, restoreBind, dyeShow, SKIN_K, bindFaceMaps, bindScalp, setAssetSites } from './render/piece.js?v=8';
 import * as adapter from './adapter.js?v=7';
 import { createLightingPanel } from './base/ui/lighting-panel.js';
 import { createEffectsPanel } from './base/ui/effects-panel.js';
@@ -56,6 +56,10 @@ function noteError(msg){ errors.push(String(msg)); errEl.textContent = String(ms
 addEventListener('error', e => noteError('ERROR: ' + e.message));
 addEventListener('unhandledrejection', e => noteError('ERROR: ' + ((e.reason && e.reason.message) || e.reason)));
 
+// published, the textures are on their own Pages site (render/piece.js assetUrl, scripts/publish_split.py); served from
+// this machine (localhost, a LAN address, a file) everything is in docs/
+const PAGES_HOST = /\.github\.io$/.test(location.hostname);
+if (PAGES_HOST) setAssetSites(await loadJson('asset-sites.json').catch(err => { console.warn('asset-sites.json:', err); return null; }));
 const DATA = await loadJson('armor.json');
 // THE WEAPONS (weapons.json, scripts/build_weapons.py): the game's 14 classes, each class's weapons and models, where
 // each part of a weapon sits on the hunter, and the classes' own motion lists. A build without it has no Weapon panel.

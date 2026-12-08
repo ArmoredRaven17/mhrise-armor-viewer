@@ -22,11 +22,23 @@
 // armor.json pieces[].joints gives each skin joint's gid (the name's place in armor.json `bones`), so the base's gid
 // lookups (aim, alignment) find the same bone on every piece (docs/base/render/skeleton.js).
 import * as THREE from 'three';
-import { loadGlb, getTexture } from '../base/render/assets.js';
+import { loadGlb, getTexture as baseTexture } from '../base/render/assets.js';
 import { skeletonClone } from '../base/render/skeleton.js';
 import { allMats } from '../base/render/material.js';
 
 export const pieceMats = [];
+
+// THE TEXTURES LIVE ON THEIR OWN SITE when published (Raven, 2026-12-08: "deploy the Github Page"). A GitHub Pages site may
+// hold 1 GB and docs/ is 1.34 GB with the weapons, so scripts/publish_split.py publishes the folders named in
+// docs/asset-sites.json (today: tex/) as their own Pages sites and the main site's deploy leaves them out. Pages answers
+// any origin, so a map is fetched from its site by URL. Served from this machine nothing is set and every file is local.
+let assetSites = null;
+export function setAssetSites(doc){ assetSites = doc && doc.base && doc.folders ? doc : null; }
+export function assetUrl(file){
+  const f = String(file), n = assetSites && !/^[a-z]+:|^\//i.test(f) ? assetSites.folders[f.split('/')[0]] : null;
+  return n ? assetSites.base + n + '/' + f : f;
+}
+const getTexture = (file, opt) => baseTexture(assetUrl(file), opt);
 
 // a global the fragment stages share: what a later stage adds to the light the surface gives off
 const GLOW_HEAD = 'vec3 gGlow = vec3( 0.0 );';

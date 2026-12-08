@@ -1,0 +1,8 @@
+{
+ "_about": "Which Pages site serves which folder of docs/ (scripts/publish_split.py). Published, the page fetches <folder>/<file> from base + n + \"/\" + <folder>/<file> (docs/render/piece.js assetUrl), and the main site's deploy leaves these folders out.",
+ "base": "https://armoredraven17.github.io/mhrise-armor-viewer-assets-",
+ "budget": 900000000,
+ "folders": {
+  "tex": "1"
+ }
+}

@@ -6,6 +6,8 @@ both genders, the hunter's face with the character creator's own rows, the hairs
 slot, posed with the hunter's own motions from the game (2026-12-07).
 Not affiliated with, endorsed by, or supported by Capcom.
 
+**Live:** https://armoredraven17.github.io/mhrise-armor-viewer/
+
 What it shows, and where each part comes from (the long form is `..\CLAUDE.md`, "Armor Viewer"):
 
 - **The armor lists** are the game's armor table (`data/Define/Player/Armor/ArmorBaseData`) with the game's names,
@@ -108,7 +110,15 @@ How the shaders were read (the long form is `..\CLAUDE.md`, "The player shaders"
 `shader_names.py`, `shader_fit.py`, `shader_dump.py <container key>`; the last needs the Windows SDK's `dxc.exe`.
 
 `docs\models` is about 0.54 GB (the weapons 0.17), `docs\tex` about 0.60 GB and `docs\poses` 0.19 GB: 1.34 GB
-together, more than one GitHub Pages site's 1 GB, so publishing it will need the site split.
+together, more than one GitHub Pages site's 1 GB. So the published site is split (2026-12-08): the textures are
+served from their own Pages site, https://github.com/ArmoredRaven17/mhrise-armor-viewer-assets-1, and the main
+site's deploy (`.github/workflows/deploy-pages.yml`) leaves `docs\tex` out (741 MB). `docs\asset-sites.json` says
+which site serves which folder; the page uses it only when served from github.io, so a clone run locally is whole.
+After a build that changes textures:
+
+```
+python scripts\publish_split.py push      # docs\tex -> the texture site's repo (..\Rise-Asset-Sites), pushed
+```
 
 `docs/base/` is the shared viewer base, pulled from the GU Armor Viewer (`python dev/sync-base.py --check`); a fix to
 it is made upstream, never here.
