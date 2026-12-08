@@ -668,7 +668,7 @@ function applyHairShapes(rule){
 // negative (INFERRED: the pairs' names and the sliders' limits, which reach +-1.2; how the game weights a shape is in
 // no file read); Eyelash Length as the band of the lash map the lashes show; and the face material's own numbers
 // (render/piece.js faceMaterial has what the shader does with each, READ). HOW A ROW BECOMES A NUMBER IS INFERRED
-// (scripts/build_viewer.py read_face has the reasons): Age and Muscle Definition as they are; Brow Shape 1-16 the
+// (scripts/build_viewer.py read_face has the reasons): Age and Muscle Definition as they are (the Age ROW shows it turned over); Brow Shape 1-16 the
 // first set of the eyebrow map, 17 and up the second; Facial Hair Shape and a Makeup's Type as the map's number;
 // a Makeup's positions as the offsets, its sizes x PAINT_SIZE, Transparent as the colour's alpha, Luminous as the
 // light it gives off.
@@ -941,12 +941,18 @@ const HUNTER_TABS = GAME.hunterTabs || [];
 const HUNTER_TAB_KEY = GAME.storagePrefix + '-hunter-tab';
 let faceBuilt = false;
 const FACE_ROWS = FACE ? FACE.sliders.map((s, i) => ({ s, i })).filter(r => r.s.plus != null) : [];
+// THE AGE ROW'S WORDS (Raven, 2026-12-08: "Change Age to use old and young"): the row's ends, and its value as a
+// word and how far toward it, in place of a signed number. They are Raven's words, not the game's: the creator's
+// menu holds only the row's name (READ: CharaMake_Menu Me_037 "Age").
+const AGE_ENDS = ['Young', 'Old'];
 function buildHunterTabs(){
   if (!FACE || !hunterBody || !HUNTER_TABS.length) return;
   const W = FACE.words, esc_ = t => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   const val = id => '<span id="' + id + 'V" style="float:right;font-variant-numeric:tabular-nums"></span>';
-  const range = (id, label, min, max, step, title) => '<div class="field"><label for="' + id + '">' + esc_(label) + val(id) +
-    '</label><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" title="' + esc_(title) + '"></div>';
+  // ends: a word under each end of the slider, where a row has them
+  const range = (id, label, min, max, step, title, ends) => '<div class="field"><label for="' + id + '">' + esc_(label) + val(id) +
+    '</label><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" title="' + esc_(title) + '">' +
+    (ends ? '<div class="range-ends" aria-hidden="true"><span>' + esc_(ends[0]) + '</span><span>' + esc_(ends[1]) + '</span></div>' : '') + '</div>';
   // THE BLOCKS a tab can name ('@' + a name, game.js hunterTabs): the creator's rows that are this page's own
   const sliderRows = g => FACE_ROWS.filter(r => r.s.group === g).map(r =>
     range('fs' + r.i, r.s.label, -1, 1, 0.01, "The character creator's " + r.s.label)).join('');
@@ -973,7 +979,7 @@ function buildHunterTabs(){
       '<img src="' + esc_(bust(FACE.skin)) + '" alt="" draggable="false" style="display:block;width:100%;height:110px;border-radius:4px">' +
       '<span id="skinDot" style="position:absolute;width:10px;height:10px;margin:-6px 0 0 -6px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;pointer-events:none"></span></div></div>' +
       range('skinX', W.x, 0, 255, 1, 'Skin Tone: across the palette') + range('skinY', W.y, 0, 255, 1, 'Skin Tone: down the palette') +
-      range('faceAge', W.age, -1, 1, 0.01, "The character creator's Age: above 0 the face's smoother painted skin, below 0 its lined one (the game's own blend)") +
+      range('faceAge', W.age, -1, 1, 0.01, "The character creator's Age: toward Young the face's smoother painted skin, toward Old its lined one (the game's own blend)", AGE_ENDS) +
       range('faceMuscle', W.muscle, 0, 1, 0.01, "The character creator's Muscle Definition: the face's harder-cut painted skin, at half the value (the game's own blend)"),
     revert: '<div class="row"><button id="faceRevert" class="btn tiny" title="Load this Character Type and Face Type\'s preset again">Revert to Default</button></div>',
   };
@@ -1040,7 +1046,10 @@ function buildHunterTabs(){
     document.getElementById('fs' + r.i).addEventListener('input', e => edit(c => { c.sl[r.i] = +e.target.value; }));
   document.getElementById('skinX').addEventListener('input', e => edit(c => { c.skin[0] = +e.target.value | 0; }));
   document.getElementById('skinY').addEventListener('input', e => edit(c => { c.skin[1] = +e.target.value | 0; }));
-  document.getElementById('faceAge').addEventListener('input', e => edit(c => { c.age = +e.target.value; }));
+  // THE AGE SLIDER RUNS AGAINST THE STORED VALUE (Raven, 2026-12-08: "flip the Age slider, -1.00 is Old, +1.00 is
+  // Young"): older to the right. c.age stays the game's own number, the one a preset holds and the face's shader
+  // blends by (above 0 the smoother skin), so presets and saved hunters are untouched; only the row is turned over.
+  document.getElementById('faceAge').addEventListener('input', e => edit(c => { c.age = 0 - e.target.value; }));
   document.getElementById('faceMuscle').addEventListener('input', e => edit(c => { c.muscle = +e.target.value; }));
   const pal = document.getElementById('skinPal');
   const pick = e => {
@@ -1082,7 +1091,9 @@ function paintFaceValues(){
   const put = (id, v, text) => { const el = document.getElementById(id); el.value = String(v); document.getElementById(id + 'V').textContent = text; };
   for (const r of FACE_ROWS) put('fs' + r.i, c.sl[r.i], (+c.sl[r.i]).toFixed(2));
   put('skinX', c.skin[0], String(c.skin[0])); put('skinY', c.skin[1], String(c.skin[1]));
-  put('faceAge', c.age, c.age.toFixed(2)); put('faceMuscle', c.muscle, c.muscle.toFixed(2));
+  const old = 0 - c.age, mid = Math.abs(old) < 0.005;
+  put('faceAge', old, mid ? '0.00' : AGE_ENDS[old > 0 ? 1 : 0] + ' ' + Math.abs(old).toFixed(2));
+  put('faceMuscle', c.muscle, c.muscle.toFixed(2));
   // the dot sits where the shader reads the map: it never reads the first tenth each way
   const dot = document.getElementById('skinDot');
   dot.style.left = (skinAt(c.skin[0]) * 100) + '%'; dot.style.top = (skinAt(c.skin[1]) * 100) + '%';

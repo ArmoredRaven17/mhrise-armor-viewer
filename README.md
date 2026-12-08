@@ -39,7 +39,10 @@ What it shows, and where each part comes from (the long form is `..\CLAUDE.md`, 
   becomes (Brow Shape, Facial Hair Shape, a Makeup's Type), and a makeup's size (2 at a size of 1.0, by fit: the lip
   designs on the lips, the eyeliner on the eyelids; the face file's own number is 3). A Makeup is picked from the
   game's own designs, or None, and its Color sits with it. Picking a Character Type or Face Type loads that preset's
-  face.
+  face. The Age row runs from Young on the left to Old on the right and shows its value as one of those words and
+  how far toward it; the words are the viewer's (the game's menu holds only "Age"). The stored value is the
+  game's, where above 0 draws the smoother skin (read from the shader); which way the game's own slider runs is
+  not read.
 - **Pose** lists every clip of the hunter's own motion lists: the hub's motion bank (Field, Tool, Emotion, Wire, Ride,
   Lobby, the DLC gesture and pose packs), the equipment preview, the save select and the character creator, 1,197
   clips in 31 lists. The game shows no names for them here, so a clip is its list and number. A new hunter stands in
