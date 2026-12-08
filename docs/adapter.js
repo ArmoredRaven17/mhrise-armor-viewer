@@ -125,8 +125,10 @@ export function clothingOptions(){ return [{ value: '0', label: 'Innerwear' }]; 
 // names for them here: a list is its file's own word (Field, Lobby, Emotion, DLC 1 ...) and a clip its number in it.
 export function poseOptions(){
   const out = [];
-  for (const p of (app.DATA.poses && app.DATA.poses[app.state.g]) || [])
+  for (const p of (app.DATA.poses && app.DATA.poses[app.state.g]) || []){
+    if (p.weapon) continue;            // a weapon class's own list: the Weapon panel's Stance list (app.js)
     for (const c of p.clips) out.push({ label: c.label || c.clip, group: p.label, src: p.id, clip: c.clip, dur: c.dur, list: p.id });
+  }
   return out;
 }
 // a new hunter's pose: the equipment preview's first loop (READ: the list is the one playerPreview.pfb names; that its

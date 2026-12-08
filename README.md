@@ -68,7 +68,23 @@ What it shows, and where each part comes from (the long form is `..\CLAUDE.md`, 
   - The six character head pieces (Fiorayne Face and the like) come with that character's own face, drawn in
     place of the hunter's: the game has a table of them and a face model for each.
 
-Not in this version (not read from the game yet, so not offered): weapons and their motions, the Guild Card,
+- **Weapons** (2026-12-08, a first version): the game's 14 classes in its own order and words, every named weapon
+  of its weapon tables (3,953), one entry per model (1,029), and Carry: Sheathed or Drawn. Drawn plays the class's
+  own motion list (2,440 clips in 14 lists, listed by number).
+  - Read from the game: the classes, the weapons' names and rarity, each weapon's parts (a sword and its shield, a
+    long sword and its scabbard, a bow and its quiver: one prefab each) and, from each part's prefab, the places
+    it can sit on the hunter (a hunter joint and a position and angles under it). The angles' order is checked:
+    the Great Sword's draw clip starts with the weapon bone exactly at one of those places.
+  - Worked out, not read: which model a weapon draws (its table holds a model number, and the number counts
+    through the class's model files in order: the counts match in all 14 classes); that the place on a body joint
+    is the sheathed carry and the first of a part's nine other places the drawn hold; that a part's scale number
+    (0.8 on the great weapons, 0.9 on a lance, 1 on a sword and shield) is its size when carried on the body.
+  - Not in this version: the weapons' own motions (a switch axe changing form, a bow folding on the back), their
+    glow and other shader effects (a weapon shows its color and normal maps), kinsects, layered weapons, bowgun
+    parts, phials, and 235 table records the game gives no name. 22 long swords have no scabbard model of their
+    own and are drawn without one.
+
+Not in this version (not read from the game yet, so not offered): the weapons' own motions, the Guild Card,
 a makeup's Glossy and Metallic, the brow, eye and mouth sliders the game moves by bones, facial expressions, the twist
 the game adds to the forearms and thighs on top of a motion, the game's lighting (gloss, metal, glow, fur), physics.
 
@@ -82,6 +98,8 @@ python ..\tools\crawl.py resolve          # the ones whose hash is in the pak ->
 python ..\tools\extract_player.py         # the player prefabs' models, textures, the armor tables -> ..\raw
 python scripts\build_viewer.py            # ..\raw -> docs\ (glb, WebP textures, armor.json, poses); about 2 min cold
 python scripts\build_poses.py             # only the motion lists -> docs\poses, armor.json `poses` (--force remakes)
+python ..\tools\extract_weapon.py         # the weapon prefabs' models, textures, the weapon tables -> ..\raw (1.3 GB)
+python scripts\build_weapons.py           # -> docs\models\w, docs\poses\plw_*, docs\weapons.json (after build_viewer)
 python scripts\build_viewer.py f_pl001    # only the models whose key starts with ... (armor.json not written)
 python dev\serve.py 5671                  # http://localhost:5671/
 ```
@@ -89,8 +107,8 @@ python dev\serve.py 5671                  # http://localhost:5671/
 How the shaders were read (the long form is `..\CLAUDE.md`, "The player shaders"): `..\tools\shader_scan.py`,
 `shader_names.py`, `shader_fit.py`, `shader_dump.py <container key>`; the last needs the Windows SDK's `dxc.exe`.
 
-`docs\models` is about 0.35 GB, `docs\tex` about 0.43 GB and `docs\poses` 64 MB: most of one GitHub Pages site's
-1 GB together.
+`docs\models` is about 0.54 GB (the weapons 0.17), `docs\tex` about 0.60 GB and `docs\poses` 0.19 GB: 1.34 GB
+together, more than one GitHub Pages site's 1 GB, so publishing it will need the site split.
 
 `docs/base/` is the shared viewer base, pulled from the GU Armor Viewer (`python dev/sync-base.py --check`); a fix to
 it is made upstream, never here.

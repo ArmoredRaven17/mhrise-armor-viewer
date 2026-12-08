@@ -24,7 +24,7 @@ import { PoseDriver } from './base/render/pose.js';
 import { playerBone, gidBonesOf } from './base/render/skeleton.js';
 import { createFloorGrid } from './base/render/grid.js';
 import { loadPiece, releasePiece, restoreBind, dyeShow, SKIN_K, bindFaceMaps, bindScalp } from './render/piece.js?v=7';
-import * as adapter from './adapter.js?v=6';
+import * as adapter from './adapter.js?v=7';
 import { createLightingPanel } from './base/ui/lighting-panel.js';
 import { createEffectsPanel } from './base/ui/effects-panel.js';
 import { createGuildPanel } from './base/ui/guild-panel.js';
@@ -41,7 +41,7 @@ import { createCameraPanel } from './base/ui/camera-panel.js';
 
 // the game this viewer shows, for the shared base (docs/game.js)
 const GAME = window.VIEWER_GAME;
-// the Weapon panel's class rows (game.weaponRows: no weapons in this version)
+// the Weapon panel's class rows (game.weaponRows: none yet)
 const weaponPanel = createWeaponPanel(GAME, {});
 // the adapter (docs/adapter.js) reads the app's objects through these, lazily: set before anything asks it
 adapter.setApp({ get DATA(){ return DATA; }, get WEAPONS(){ return WEAPONS; }, get state(){ return state; }, worn: slot => worn(slot),
@@ -57,8 +57,16 @@ addEventListener('error', e => noteError('ERROR: ' + e.message));
 addEventListener('unhandledrejection', e => noteError('ERROR: ' + ((e.reason && e.reason.message) || e.reason)));
 
 const DATA = await loadJson('armor.json');
-// NO WEAPONS in this version: the MHFU app's weapon code runs on empty lists (its panel is hidden below)
-const WEAPONS = { classes: [], weapons: {}, models: {} };
+// THE WEAPONS (weapons.json, scripts/build_weapons.py): the game's 14 classes, each class's weapons and models, where
+// each part of a weapon sits on the hunter, and the classes' own motion lists. A build without it has no Weapon panel.
+const WEAPONS = await loadJson('weapons.json').catch(() => null) || { classes: [], weapons: {}, models: {}, rest: {}, poses: {} };
+// a class's motion list plays as any list does (armor.json poses); `weapon` keeps it out of the Hunter panel's Pose
+// list (adapter.js poseOptions): it is the Weapon panel's Stance list
+for (const g of Object.keys(DATA.poses || {}))
+  for (const c of WEAPONS.classes){
+    const l = (WEAPONS.poses || {})[c.key];
+    if (l && l.clips.length) DATA.poses[g].push(Object.assign({}, l, { rig: 'poses/rig_' + g + '.glb', weapon: true }));
+  }
 const SLOTS = DATA.slots;                            // helm, body, arm, wst, leg
 
 const MARGIN = 1.25;
@@ -297,12 +305,11 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const hexRGB = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const isHex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
-// THE WEAPON CLASSES: weapons.json's (each model's class is the game's, BOOT 0x089785A8), in GU's Guild Card order, each
-// with its motion pack (the class's own list, wNN: armor.json poses, labelled by class) -- the Stance list and the
-// stances file
-const packOf = name => { const P = (DATA.poses.f || []).find(x => x.label === name); return P ? P.id : null; };
-const W_CLASSES = orderClasses(WEAPONS.classes.filter(n => (WEAPONS.weapons[n] || []).length).map(n => ({ name: n, key: packOf(n) })),
-                               adapter.classNameOf);
+// THE WEAPON CLASSES: the game's 14, in its own order and words (weapons.json classes: WeaponTypeMessage). name = the
+// game's word (what a hunter keeps), id = the class's file folder (weapons.json's key), key = its motion list (the
+// Stance list), parts = its parts' prefab prefixes, the main one first.
+const W_CLASSES = WEAPONS.classes.filter(c => (WEAPONS.weapons[c.key] || []).length)
+  .map(c => ({ name: c.name, id: c.key, key: c.pose, parts: c.parts }));
 const wClass = name => W_CLASSES.find(c => c.name === name) || null;
 
 // A slot holds an ARMOUR RECORD id (armor.json: the record index + 1; 0 = nothing). A PIGMENT ROW is the shared base's
@@ -1258,18 +1265,30 @@ function sheatheForPose(){
 }
 
 // ---- weapon -------------------------------------------------------------------------------------------------------------
-// THE WEAPON: one model per weapon (weapons.json models, weNNN), its parts each under their own root bone (the sword and
-// its shield, the bow and its quiver). Where the game puts it is the class's stances file (below), from running the
-// game's own weapon code over its tables; the weapon is no figure of the pose driver (its bones are its own, not the rig's).
+// THE WEAPON (weapons.json, scripts/build_weapons.py). A weapon is its PARTS, each a model of its own with its own bones
+// (the sword and its shield, the long sword and its scabbard, the bow and its quiver), and each part's prefab says where
+// the part sits on the hunter: a joint of the hunter's and a place under it (READ; the angles' order CHECKED against the
+// Great Sword's draw clip).
+//   SHEATHED  the part's `sheath` place (INFERRED to be the sheathed carry: the Great Sword's draw clip starts with the
+//             weapon bone exactly there)
+//   DRAWN     the first of the part's nine `states` (INFERRED to be the drawn hold): the main part on L_Weapon_00, a
+//             shield or a right blade on R_Weapon_00 -- the weapon bones the class's own clips move -- and a scabbard
+//             or a quiver where it is carried
+//   SCALE     the part's `scale` wherever it sits on the body, not on a weapon bone (INFERRED to be the sheathed scale:
+//             0.8 on the great weapons, 0.9 on a lance, 1 on a sword and shield)
+// What picks among the other eight states is in the game's code and not read: none of them is drawn. The parts stay in
+// their bind pose: the weapons' own motions (a switch axe changing form, a bow opening) are not read yet.
 const weaponClassSel = document.getElementById('weaponClass'), weaponModelSel = document.getElementById('weaponModel'),
       weaponDrawnSel = document.getElementById('weaponDrawn'), weaponPoseSel = document.getElementById('weaponPose');
+const weaponFormSel = document.getElementById('weaponForm');
 const fieldOf = el => el.closest('.field');
-// ONE ENTRY PER MODEL (the 4U viewer's rule): an upgrade line often keeps one model (Carbalite Sword, Carbalite Sword+),
-// so the list is the class's models in table order, each named by every weapon that draws it
-function weaponOptions(name){
+// ONE ENTRY PER MODEL (the armour lists' rule): an upgrade line keeps one model (Kamura Cleaver I to V), so the list is
+// the class's models in the table's own order, each named by every weapon that draws it, grouped by the rarity of the
+// first of them
+function weaponOptions(c){
   const groups = new Map();
-  for (const w of WEAPONS.weapons[name] || []){
-    if (!groups.has(w.model)) groups.set(w.model, { model: w.model, names: [] });
+  for (const w of (c && WEAPONS.weapons[c.id]) || []){
+    if (!groups.has(w.model)) groups.set(w.model, { model: w.model, names: [], rar: w.rar });
     const g = groups.get(w.model);
     if (!g.names.includes(w.name)) g.names.push(w.name);
   }
@@ -1280,195 +1299,83 @@ function buildWeaponLists(){
   weaponClassSel.innerHTML = '<option value="">— none —</option>' +
     W_CLASSES.map(x => '<option value="' + esc(x.name) + '">' + esc(x.name) + '</option>').join('');
   weaponClassSel.value = w.cls;
-  const opts = c ? weaponOptions(c.name) : [];
+  const opts = weaponOptions(c);
   if (c && !opts.some(o => o.model === w.model) && opts.length) w.model = opts[0].model;
-  weaponModelSel.innerHTML = opts.map(o => '<option value="' + esc(o.model) + '" title="' + esc(o.names.join(' / ')) + '">' +
-                                           esc(o.names.join(' / ')) + '</option>').join('');
+  const rars = [...new Set(opts.map(o => o.rar))].sort((a, b) => a - b);
+  weaponModelSel.innerHTML = rars.map(r => '<optgroup label="Rarity ' + r + '">' + opts.filter(o => o.rar === r).map(o =>
+    '<option value="' + esc(o.model) + '" title="' + esc(o.names.join(' / ')) + '">' + esc(o.names.join(' / ')) + '</option>').join('') +
+    '</optgroup>').join('');
   weaponModelSel.value = w.model;
   weaponDrawnSel.value = w.drawn ? '1' : '0';
   fieldOf(weaponModelSel).hidden = !c;
   fieldOf(weaponDrawnSel).hidden = !c;
   weaponPanel.paintRows(c ? c.key : '');
-  if (typeof state.weapon.attach !== 'string') state.weapon.attach = '';
-  paintAttachment();
+  state.weapon.attach = '';                                   // MHFU's bowgun attachment: nothing of the kind is read here
+  document.getElementById('weaponFormField').style.display = 'none';
   buildStanceList();
 }
-const weapon = { key: '', obj: null };
+const weapon = { key: '', parts: [] };      // parts: [{ part, rec, obj }], the class's order
 let weaponTicket = 0;
 function unmountWeapon(){
-  if (weapon.obj){ world.remove(weapon.obj); releasePiece(weapon.obj); }
-  weapon.obj = null; weapon.key = '';
-  dropExtras();
+  for (const p of weapon.parts){ world.remove(p.obj); releasePiece(p.obj); }
+  weapon.parts = []; weapon.key = '';
 }
 async function refreshWeapon(){
   const w = state.weapon, c = wClass(w.cls);
-  const key = c && w.model ? w.model : '';
-  wantStance();
-  if (key === weapon.key && (key ? weapon.obj : true)) return;
+  const key = c && w.model ? c.id + '/' + w.model : '';
+  if (key === weapon.key) return;
   const t = ++weaponTicket;
   if (!key){ unmountWeapon(); return; }
-  const rec = WEAPONS.models[key];
-  if (!rec){ noteError('no weapon model ' + key); unmountWeapon(); return; }
-  const obj = await loadPiece({ glb: rec.glb }, { wire: camBar.wireOn });
-  if (t !== weaponTicket){ releasePiece(obj); return; }
+  const recs = (WEAPONS.models[c.id] || {})[w.model];
+  if (!recs){ noteError('no weapon model ' + key); unmountWeapon(); return; }
+  const parts = await Promise.all(c.parts.filter(p => recs[p]).map(async p =>
+    ({ part: p, rec: recs[p], obj: await loadPiece({ glb: recs[p].glb }, { wire: camBar.wireOn }) })));
+  if (t !== weaponTicket){ for (const p of parts) releasePiece(p.obj); return; }
   unmountWeapon();
-  obj.visible = false;                    // until its pass places it (updateWeapon)
-  world.add(obj); weapon.obj = obj; weapon.key = key;
+  for (const p of parts){ p.obj.visible = false; world.add(p.obj); }      // until the frame places it (updateWeapon)
+  weapon.parts = parts; weapon.key = key;
 }
 
-// ---- stances --------------------------------------------------------------------------------------------------------------
-// WHERE THE GAME PUTS THE WEAPON (stances/wNN.json, one per class; C:/MHFU-Extract/tools/build_stances.py, from running
-// the game's weapon placement 0x09A933C0 and carry rule 0x09A92228 over its tables in an emulator). For each variant of
-// the class (models the game's weapon pass treats alike) and each clip of the class pack, a timeline of states from clip
-// frame f (60 a second); `rest` is the weapon away. A state is the frame's passes -- the game draws the Long Sword's blade
-// in the hand and its scabbard on the back in two passes, so it gets a second copy of the model. Per pass:
-//   m  each part root (the sword, the shield; the bow, the quiver) on hunter joint `joint`:
-//      world = joint's world * T(pos) R(quat) S(scale); with `place` / `axes`, turned with `joint` but placed at joint
-//      `place` plus pos along joint `axes` (the sheathed Sword & Shield)
-//   b  bones the pass sets (the bow's fold, a gunlance's or bowgun's working parts): local quat and scale, and pos where
-//      the pass moves it off the model's own offset (null: keep it)
-//   s  the meshes drawn and their materials shown; the others the game hides by zeroing their alpha
-const STANCES = new Map();
-function loadStance(pack){
-  if (!STANCES.has(pack))
-    STANCES.set(pack, loadJson('stances/' + pack + '.json').catch(e => {
-      STANCES.delete(pack); noteError('stances/' + pack + '.json: ' + (e && e.message || e)); return null; }));
-  return STANCES.get(pack);
-}
-const stanceNow = { pack: null, data: null };
-function wantStance(){
-  const c = wClass(state.weapon.cls), pack = c ? c.key : null;
-  if (stanceNow.pack === pack) return;
-  stanceNow.pack = pack; stanceNow.data = null;
-  if (pack) loadStance(pack).then(d => { if (stanceNow.pack === pack) stanceNow.data = d; });
-}
-// the second copy of the weapon for a frame with two passes (loaded once per model, hidden when not needed)
-const extras = [];
-let extrasFor = null, extrasLoading = false;
-function dropExtras(){
-  for (const o of extras){ world.remove(o); releasePiece(o); }
-  extras.length = 0; extrasFor = null;
-}
-async function ensureExtras(n){
-  if (!weapon.obj || extrasLoading) return;
-  if (extrasFor !== weapon.key) dropExtras();
-  if (extras.length >= n) return;
-  extrasLoading = true;
-  try {
-    const key = weapon.key, rec = WEAPONS.models[key];
-    while (extras.length < n){
-      const o = await loadPiece({ glb: rec.glb }, { wire: camBar.wireOn });
-      if (weapon.key !== key){ releasePiece(o); break; }
-      extrasFor = key; extras.push(o); world.add(o);
-    }
-  } finally { extrasLoading = false; }
-}
-// a mounted piece carrying the rig the pose drives (every piece carries all of it)
-function hunterRig(){
-  for (const k of ['leg', 'body', 'wst', 'arm', 'face', 'hair', 'helm']) if (mounted[k]) return mounted[k];
-  return null;
-}
-// the state for this frame: the drawn stance's timeline while its clip plays, else the variant's rest
-function stanceState(){
-  const D = stanceNow.data;
-  if (!D || !weapon.obj) return null;
-  const vi = D.variants.findIndex(v => v.models.includes(weapon.key));
-  if (vi < 0) return null;
-  const now = nowPlaying();
-  if (now.stance && pose.action && now.list === D.pack && D.clips[now.clip]){
-    const tl = D.clips[now.clip][vi], f = Math.floor(pose.action.time * D.fps + 1e-4);
-    let si = tl[0][1];
-    for (const [f0, k] of tl){ if (f0 > f) break; si = k; }
-    return D.states[si];
-  }
-  return D.states[D.rest[vi]];
-}
+// A HUNTER JOINT, by its name, as a matrix in the stage's `world` group (where the pieces and the weapon live): the
+// pose's own bone while a clip plays (base/render/pose.js sets every piece's bone to it); else the worn piece that has
+// the bone; else, where no worn piece has it (some arm pieces have no weapon bone), the joint's rest place under the
+// nearest parent one does have (weapons.json rest).
+const BONE_GID = new Map((DATA.bones || []).map((n, i) => [n, i]));
 const _wm = new THREE.Matrix4(), _wi = new THREE.Matrix4(), _wv = new THREE.Vector3(), _wq = new THREE.Quaternion(),
       _ws = new THREE.Vector3();
-const nodeOf = (root, j) => root.getObjectByName(String(j) + String(j));     // three.js names "12:12" "1212"
-function applyPass(obj, pass, rig){
-  restoreBind(obj);
-  obj.updateMatrixWorld(true);
-  for (const [r, [joint, pos, q, sc, place, axes]] of Object.entries(pass.m)){
-    const node = nodeOf(obj, r), bone = nodeOf(rig, joint);
-    if (!node || !bone) continue;
-    if (place === undefined){
-      _wm.compose(_wv.fromArray(pos), _wq.fromArray(q), _ws.fromArray(sc));
-      _wm.premultiply(bone.matrixWorld);
-    } else {
-      const P = nodeOf(rig, place), A = nodeOf(rig, axes);
-      if (!P || !A) continue;
-      _wm.compose(_wv.set(0, 0, 0), _wq.fromArray(q), _ws.fromArray(sc));
-      _wm.premultiply(_wi.extractRotation(bone.matrixWorld));
-      _wv.fromArray(pos).applyMatrix4(_wi.extractRotation(A.matrixWorld)).add(_ws.setFromMatrixPosition(P.matrixWorld));
-      _wm.setPosition(_wv);
-    }
-    _wm.premultiply(_wi.copy(node.parent.matrixWorld).invert());
-    _wm.decompose(node.position, node.quaternion, node.scale);
+function jointMatrix(name, out){
+  const gid = BONE_GID.get(name);
+  if (gid === undefined) return false;
+  const src = pose.mixer && pose.proxyBones && pose.proxyBones.get(gid);
+  if (src){ out.copy(src.matrixWorld); return true; }
+  const node = playerBone(Object.values(mounted), gid);
+  if (node){
+    node.updateWorldMatrix(true, false); world.updateWorldMatrix(true, false);
+    out.copy(world.matrixWorld).invert().multiply(node.matrixWorld);
+    return true;
   }
-  for (const [g, [pos, q, sc]] of Object.entries(pass.b)){
-    const node = nodeOf(obj, g);
-    if (!node) continue;
-    if (pos) node.position.fromArray(pos);
-    node.quaternion.fromArray(q); node.scale.fromArray(sc);
-  }
-  const extra = bowgunParts();
-  obj.traverse(o => {
-    if (!o.isMesh || !o.userData.fuKey) return;
-    const [mi, mat] = o.userData.fuKey.split('/'), shown = pass.s[mi];
-    o.visible = (!!shown && shown.includes(+mat)) || (mi === '0' && extra.includes(+mat));
-  });
+  const rest = ((WEAPONS.rest || {})[state.g] || {})[name];
+  if (!rest || !jointMatrix(rest[0], out)) return false;
+  out.multiply(_wi.compose(_wv.fromArray(rest[1]), _wq.fromArray(rest[2]), _ws.set(1, 1, 1)));
+  return true;
 }
-// THE BOWGUN PARTS the weapon draw shows (0x088D5918; game.js weaponRows): mesh 0's material entry 1 with the barrel (flag
-// 0x20: the Light Bowgun's Long Barrel, the Heavy's Power Barrel), entry 2 with the Silencer (Light, 0x10) or the Shield
-// (Heavy, 0x80). The stances' material lists come from a gun with no part fitted. Every bowgun model's mesh 0 lists
-// materials 0, 1, 2 in order, so an entry is its material number.
-const LBG = 'Light Bowgun', HBG = 'Heavy Bowgun';
-function bowgunParts(){
-  const w = state.weapon;
-  if (w.cls !== LBG && w.cls !== HBG) return [];
-  if (w.attach === 'barrel') return [1];
-  if ((w.cls === LBG && w.attach === 'silencer') || (w.cls === HBG && w.attach === 'shield')) return [2];
-  return [];
-}
-// THE ATTACHMENT ROW: the panel's own Attachment / Form row (base/ui/hunter-tab.js weaponForm), as GU's bowguns use it --
-// None, then the class's two parts in the game's words (f0019 section 1: 420 Long Barrel, 421 Silencer; 435 Power
-// Barrel, 436 Shield). The Animation panel wires its change to weapon.setForm (below).
-const weaponFormSel = document.getElementById('weaponForm');
-const ATTACH = { [LBG]: [['', 'None'], ['barrel', 'Long Barrel'], ['silencer', 'Silencer']],
-                 [HBG]: [['', 'None'], ['barrel', 'Power Barrel'], ['shield', 'Shield']] };
-function paintAttachment(){
-  const opts = ATTACH[state.weapon.cls], field = document.getElementById('weaponFormField');
-  field.style.display = opts ? '' : 'none';
-  if (!opts) return;
-  field.querySelector('label').textContent = 'Attachment';
-  weaponFormSel.innerHTML = opts.map(([v, l], i) => '<option value="' + (i ? i : '') + '">' + esc(l) + '</option>').join('');
-  if (!opts.some(o => o[0] === state.weapon.attach)) state.weapon.attach = '';
-  const i = opts.findIndex(o => o[0] === state.weapon.attach);
-  weaponFormSel.value = i > 0 ? String(i) : '';
-}
-function setAttachment(v){
-  const opts = ATTACH[state.weapon.cls];
-  state.weapon.attach = opts && v && opts[v] ? opts[v][0] : '';
-}
-// every frame, after the hunter's pose: the weapon where the game has it
+// where a part sits now: its sheathed place, or its drawn one
+const weaponPlace = p => (state.weapon.drawn ? p.rec.states[0] : p.rec.sheath);
+// every frame, after the hunter's pose: each part on its joint
 function updateWeapon(){
-  if (!weapon.obj){ for (const o of extras) o.visible = false; return; }
-  const st = stanceState(), rig = hunterRig();
-  if (!st || !rig){ weapon.obj.visible = false; for (const o of extras) o.visible = false; return; }
-  weapon.obj.visible = true;
-  rig.updateMatrixWorld(true);
-  st.forEach((pass, i) => {
-    const o = i ? extras[i - 1] : weapon.obj;
-    if (o){ o.visible = true; applyPass(o, pass, rig); }
-  });
-  if (st.length > 1 + extras.length) ensureExtras(st.length - 1);
-  for (let i = st.length - 1; i < extras.length; i++) if (i >= 0) extras[i].visible = false;
+  for (const p of weapon.parts){
+    const place = weaponPlace(p);
+    if (!place || !place[0] || !jointMatrix(place[0], _wm)){ p.obj.visible = false; continue; }
+    const k = /_Weapon_\d+$/.test(place[0]) ? 1 : p.rec.scale;
+    _wm.multiply(_wi.compose(_wv.fromArray(place[1]), _wq.fromArray(place[2]), _ws.set(k, k, k)));
+    _wm.decompose(p.obj.position, p.obj.quaternion, p.obj.scale);
+    p.obj.visible = true;
+  }
 }
 
 // THE STANCE (the Weapon panel's, GU's): the class's own clips, enabled while drawn; drawing with none picked takes the
 // first, as GU's does. The select's values are the clips' indices (the shared Animation panel's chain picks by index); the
-// hunter keeps the clip's name. The game names none of its clips: they are set:slot, as it stores them.
+// hunter keeps the clip's name. The game shows no names for its clips: a clip is its number in the class's list.
 function stanceClips(){
   const c = wClass(state.weapon.cls), P = poseSet();
   const l = c && P && P.lists.find(x => x.id === c.key);
@@ -1479,7 +1386,7 @@ function buildStanceList(){
   if (w.stance && !clips.some(x => x.clip === w.stance)) w.stance = '';
   if (w.drawn && !w.stance && clips.length) w.stance = clips[0].clip;
   weaponPoseSel.innerHTML = clips.map((x, i) => '<option value="' + i + '" title="' + esc(x.clip + ', ' + x.dur.toFixed(2) + ' s') + '">' +
-                                                esc('Motion ' + x.clip) + '</option>').join('');
+                                                esc(x.label || x.clip) + '</option>').join('');
   const i = clips.findIndex(x => x.clip === w.stance);
   weaponPoseSel.value = i >= 0 ? String(i) : (clips.length ? '0' : '');
   weaponPoseSel.disabled = !w.drawn || !clips.length;
@@ -1488,7 +1395,7 @@ function buildStanceList(){
 weaponClassSel.onchange = async () => {
   if (!animPanel.chainDriving) animPanel.chainStop();
   state.weapon.cls = weaponClassSel.value; state.weapon.stance = '';      // a new class starts on its first stance
-  const opts = weaponOptions(state.weapon.cls);
+  const opts = weaponOptions(wClass(state.weapon.cls));
   state.weapon.model = opts.length ? opts[0].model : '';
   buildWeaponLists(); await refreshWeapon(); await playPose(); saveState();
   animPanel.paintChain();                                // another class's stances go muted, this one's play
@@ -1512,16 +1419,15 @@ async function applyWeaponState(){
 
 // ---- the Animation panel (base/ui/animation-panel.js) ----------------------------------------------------------------------
 // A stance is named to the panel by its clip (a class has one pack, wNN, so a clip names it).
-const stancesOfClass = () => stanceClips().map(x => ({ clip: x.clip, label: 'Motion ' + x.clip }));
+const stancesOfClass = () => stanceClips().map(x => ({ clip: x.clip, label: x.label || x.clip }));
 const dummySel = () => ({});
 const animPanel = createAnimationPanel(GAME, {
   pose,
   weapon: {
     poses: stancesOfClass,
     classJson: () => { const c = wClass(state.weapon.cls); return c ? { name: c.name } : null; },
-    // GU's weapon gimmicks: MHFU has none read (no Arrow or Kinsect)
-    // the panel's Attachment / Form select is MHFU's bowgun Attachment (above): its change lands here
-    setForm: v => setAttachment(v), step(){}, setArrow(){}, setKinsect: async () => {}, setKinsectElement(){},
+    // GU's weapon gimmicks (Form, Arrow, Kinsect): none is read for MH Rise yet
+    setForm(){}, step(){}, setArrow(){}, setKinsect: async () => {}, setKinsectElement(){},
     setKinsectMotion: async () => {},
   },
   weaponClassSel, weaponPoseSel, weaponDrawnSel,
@@ -1536,8 +1442,9 @@ const animPanel = createAnimationPanel(GAME, {
 // (the base's rule for a hunter pose, null); a stance takes its clip's flag
 pose.clipLoop = entry => (entry && entry.stance === true ? !!entry.loop : null);
 
-// ---- the panels with nothing in this version: Weapon and Guild Info (the Guild Card is not read)
-for (const el of [weaponClassSel, document.getElementById('platePanel')]){
+// ---- the panels with nothing in this version: Guild Info (the Guild Card is not read), and the Weapon panel in a build
+// without weapons.json
+for (const el of [W_CLASSES.length ? null : weaponClassSel, document.getElementById('platePanel')]){
   const sec = el && (el.closest ? el.closest('section.panel') || el : el);
   if (sec) sec.hidden = true;
 }
@@ -1820,8 +1727,8 @@ Object.assign(window.__view, { DATA, WEAPONS, state, mounted, scene, camera, con
                   playPose, applyAllColours, renderer, setFocal, setFov, lookState, restoreLook, currentSet, applySet,
                   pigPanel, armorPanel, hunterPanel, animPanel, camPanel, camBar, lightPanel, fxPanel, guildPanel, saveOpen,
                   weaponPanel, slotPigment, pigmentOf, tick: stepFigure, dev: devWear, renderFrame,
-  weapon: { obj: () => weapon.obj, key: () => weapon.key, extras, place: updateWeapon, refresh: refreshWeapon,
-            stance: stanceState, stanceNow, playing: nowPlaying, stances: stancesOfClass },
+  weapon: { parts: () => weapon.parts, key: () => weapon.key, place: updateWeapon, refresh: refreshWeapon,
+            joint: jointMatrix, playing: nowPlaying, stances: stancesOfClass },
   hunters: { list: () => HUNTERS.map((h, i) => ({ name: h.name, g: i === hunterIndex ? state.g : (h.set && h.set.hunter && h.set.hunter.g) || null,
                                                    banked: !!h.set, fresh: !!h.fresh })),
              index: () => hunterIndex, switchTo: k => switchHunter(k) },

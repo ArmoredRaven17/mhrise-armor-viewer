@@ -999,6 +999,10 @@ def main(argv):
     face = read_face(pieces['face_m']['shapes'], fm['Face'], limits, force)
     # THE MAPS NO MODEL NAMES ANY MORE (a full build that read every model): removed, so a changed rule leaves nothing
     texs.update([face['skin']] + list(face['maps'].values()))
+    # the weapons' maps are named by another build (scripts/build_weapons.py -> notes/weapon_tex.txt): kept
+    wt = os.path.join(NOTES, 'weapon_tex.txt')
+    if os.path.exists(wt):
+        texs.update(l.strip() for l in open(wt, encoding='utf-8') if l.strip())
     if not fails and len(texs) > 1000:
         stale = [n for n in os.listdir(TEX) if 'tex/' + n not in texs]
         for n in stale:

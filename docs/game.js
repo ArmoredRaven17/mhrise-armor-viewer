@@ -4,8 +4,9 @@
 // page's modules read the same object (window.VIEWER_GAME). Forked from the MHW Armor Viewer's game.js (2026-12-07).
 //
 // A BASIC FIRST VERSION (Raven, 2026-12-07: "Using the MHGU Armor Viewer as a basis, I would like an Armor Viewer"):
-// the armour, the face and the hairstyles, in the hunter's own motions (2026-12-07). MH Rise's weapons and Guild Card
-// are NOT read: their rows are empty or hidden (docs/app.js), never stand-ins. What is read is in Rise-Extract\CLAUDE.md.
+// the armour, the face and the hairstyles, in the hunter's own motions (2026-12-07), and the weapons
+// (2026-12-08, a first version: docs/weapons.json). The Guild Card and the weapons' class rows are NOT read: their rows
+// are empty or hidden (docs/app.js), never stand-ins. What is read is in Rise-Extract\CLAUDE.md.
 window.VIEWER_GAME = {
   id: 'mhrise',
   // every localStorage key the base writes is this prefix + '-' + a name (this app can share an origin with the other
@@ -77,6 +78,7 @@ window.VIEWER_GAME = {
                 brow: { default: true }, facial: { default: true }, mk1: { default: true }, mk2: { default: true }, mk3: { default: true } },
   clothingNone: false,
   colourChannel: null,
+  // the Weapon panel's rows beyond Class / Weapon / Carry / Stance (the shared base's): none is read yet
   weaponRows: [],
   // THE HUNTER PANEL'S ROWS THE BASE BUILDS, in GU's order where MH Rise has the row. Hairstyle, Hair Color and Pupil
   // Color are the character creator's own words (above). WHERE EACH ROW SITS is hunterTabs, below: app.js moves it.
