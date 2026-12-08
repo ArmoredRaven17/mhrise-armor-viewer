@@ -4,9 +4,8 @@
 // page's modules read the same object (window.VIEWER_GAME). Forked from the MHW Armor Viewer's game.js (2026-12-07).
 //
 // A BASIC FIRST VERSION (Raven, 2026-12-07: "Using the MHGU Armor Viewer as a basis, I would like an Armor Viewer"):
-// the armour, the face and the hairstyles in the bind pose. MH Rise's motions, weapons, Guild Card and character
-// creator presets are NOT read: their rows are empty or hidden (docs/app.js), never stand-ins. What is read is in
-// Rise-Extract\CLAUDE.md.
+// the armour, the face and the hairstyles, in the hunter's own motions (2026-12-07). MH Rise's weapons and Guild Card
+// are NOT read: their rows are empty or hidden (docs/app.js), never stand-ins. What is read is in Rise-Extract\CLAUDE.md.
 window.VIEWER_GAME = {
   id: 'mhrise',
   // every localStorage key the base writes is this prefix + '-' + a name (this app can share an origin with the other
@@ -65,31 +64,71 @@ window.VIEWER_GAME = {
   setFileLabel: 'MH Rise armor set',
   // THE HUNTER'S COLOUR ROWS (base/ui/colour-rows.js), in the character creator's words (READ: Message/Other_Msg/
   // CharaMake_Menu.msg CharMakeMsg_Me_040 "Hair Color", _053_R / _053_L "Pupil Color (Right)" / "(Left)"). No named
-  // colours: the game names none. A row's Default is the material file's own colour (the hair's Hair_Color, white; the
-  // eyes' Eye_Color): the creator's presets are not read. Skin Tone, Brow Color, Eyelash Color, Facial Hair Color wait
-  // for what they colour.
+  // colours: the game names none. A row's Default is the character creator's first preset (armor.json defaults,
+  // presets: its Hair Color; its Pupil Color is the face material's own Eye_Color; its Eyelash Color, black, is the
+  // lash material's own). Skin Tone is the page's own row (docs/app.js). Brow Color and Facial Hair Color wait for what
+  // they colour.
   colourNames: [],
-  colourParts: [['hairColor', 'hair', { names: [] }], ['eyeColorR', 'eyeR', { names: [] }], ['eyeColorL', 'eyeL', { names: [] }]],
+  colourParts: [['hairColor', 'hair', { names: [] }], ['eyeColorR', 'eyeR', { names: [] }], ['eyeColorL', 'eyeL', { names: [] }],
+                ['lashColor', 'lash', { names: [] }], ['browColor', 'brow', { names: [] }], ['facialColor', 'facial', { names: [] }],
+                ['mk1Color', 'mk1', { names: [] }], ['mk2Color', 'mk2', { names: [] }], ['mk3Color', 'mk3', { names: [] }]],
   colourPartsPalico: [],
-  colourRows: { hair: { default: true }, eyeR: { default: true }, eyeL: { default: true } },
+  colourRows: { hair: { default: true }, eyeR: { default: true }, eyeL: { default: true }, lash: { default: true },
+                brow: { default: true }, facial: { default: true }, mk1: { default: true }, mk2: { default: true }, mk3: { default: true } },
   clothingNone: false,
   colourChannel: null,
   weaponRows: [],
-  // THE HUNTER PANEL'S ROWS, in GU's order where MH Rise has the row. Hairstyle, Hair Color and Pupil Color are the
-  // character creator's own words (above).
+  // THE HUNTER PANEL'S ROWS THE BASE BUILDS, in GU's order where MH Rise has the row. Hairstyle, Hair Color and Pupil
+  // Color are the character creator's own words (above). WHERE EACH ROW SITS is hunterTabs, below: app.js moves it.
   hunterRows: [
     { kind: 'select', input: 'genderSel', label: 'Gender', options: [['f', 'Female'], ['m', 'Male']] },
-    { kind: 'select', input: 'hairStyle', label: 'Hairstyle', title: "The game's hairstyle models, in file order" },
+    { kind: 'select', input: 'hairStyle', label: 'Hairstyle', title: "The game's 62 hairstyle models, in file order (both body types wear all of them)" },
     { kind: 'colour', input: 'hairColor', label: 'Hair Color', title: "The character creator's Hair Color" },
-    // the viewer's own switch, not a game value: how each helm tucks or hides each hairstyle (the helm's own .user
-    // file, one record per hairstyle) is not decoded
-    { kind: 'select', input: 'hairUnder', label: 'Hair Under Helm', options: [['0', 'Hidden'], ['1', 'Shown']],
-      title: "The viewer's own switch: how each helm tucks or hides the hair is not decoded yet, so the hairstyle is hidden under a helm or drawn as it is" },
+    // no row for the head or the hair under a helm: the worn helm's own file drives both (app.js hairRule, refresh)
     { kind: 'colour', input: 'eyeColorR', label: 'Pupil Color (Right)', title: "The character creator's Pupil Color (Right)" },
     { kind: 'colour', input: 'eyeColorL', label: 'Pupil Color (Left)', title: "The character creator's Pupil Color (Left)" },
-    { kind: 'select', input: 'pose', label: 'Pose', options: [['', 'Bind Pose']], title: "The hunter's motions are not read yet" },
+    // READ: the creator's rows (CharMakeMsg_Me_054 / _055) and its three lengths (Me_190-192); which band of the lash
+    // map each length draws is INFERRED (scripts/build_viewer.py read_face)
+    { kind: 'select', input: 'lashLen', label: 'Eyelash Length', options: [['1', 'Short'], ['2', 'Normal'], ['3', 'Long']],
+      title: "The character creator's Eyelash Length" },
+    { kind: 'colour', input: 'lashColor', label: 'Eyelash Color', title: "The character creator's Eyelash Color" },
+    // THE EYEBROWS, FACIAL HAIR AND MAKEUP COLORS (2026-12-08): the creator's rows (CharMakeMsg_Me_041 / _042 / _068 /
+    // _069 / _075). Where the game's shader draws each is READ; which design a number picks is INFERRED
+    // (scripts/build_viewer.py read_face). The lists are filled by app.js (armor.json face); a colour's Default is the
+    // loaded Character Type / Face Type's own. app.js moves each Makeup's Color row under that Makeup's Type.
+    { kind: 'select', input: 'browShape', label: 'Brow Shape', title: "The character creator's Brow Shape: the designs of the game's eyebrow map" },
+    { kind: 'colour', input: 'browColor', label: 'Brow Color', title: "The character creator's Brow Color (Default: the loaded Face Type's own)" },
+    { kind: 'select', input: 'facialShape', label: 'Facial Hair Shape', title: "The character creator's Facial Hair Shape: the designs of the game's beard map" },
+    { kind: 'colour', input: 'facialColor', label: 'Facial Hair Color', title: "The character creator's Facial Hair Color (Default: the loaded Face Type's own)" },
+    { kind: 'colour', input: 'mk1Color', label: 'Makeup 1 Color', title: "Makeup 1's Color (Default: the loaded Face Type's own)" },
+    { kind: 'colour', input: 'mk2Color', label: 'Makeup 2 Color', title: "Makeup 2's Color (Default: the loaded Face Type's own)" },
+    { kind: 'colour', input: 'mk3Color', label: 'Makeup 3 Color', title: "Makeup 3's Color (Default: the loaded Face Type's own)" },
+    { kind: 'select', input: 'pose', label: 'Pose', options: [['', 'Bind Pose']],
+      title: "The hunter's own motions from the game: the hub's motion lists, the equipment preview, the save select and the character creator" },
   ],
-  hunterNewTitle: 'A new hunter: no armor, the first hairstyle, the default colors',
+  // THE HUNTER PANEL'S TABS (Raven, 2026-12-08: "a tabbed panel. This is to break up the Hunter panel and allow us to
+  // integrate face panel content"; docs/app.js buildHunterTabs; this app's own, the base knows nothing of it). The tabs
+  // are THE CHARACTER CREATOR'S OWN MENU, in its order and words (READ: Message/Other_Msg/CharaMake_Menu.msg
+  // CharMakeMsg_Me_009 "Basic Settings", then the eleven of Me_016 - Me_026, "Face Shape" to "Makeup 3"), and a tab's
+  // rows are in that menu's order too (Me_027 - Me_087). A row is a hunterRows input's id (the base's row, moved), or
+  // '@' + one of app.js's own blocks: types (Character Type, Face Type), sliders <the sliders' group>, skin, makeup <0-2>,
+  // revert. Pose is not the creator's: it sits with the first tab. A sliders block with none drawn yet is empty (the
+  // Eyebrows, Eyes and most Mouth sliders move bones: not drawn), and a tab with nothing in it is not shown.
+  hunterTabs: [
+    { label: 'Basic Settings', rows: ['genderSel', '@types', 'pose', '@revert'] },
+    { label: 'Face Shape', rows: ['@sliders Face Shape'] },
+    { label: 'Skin', rows: ['@skin'] },
+    { label: 'Hairstyle', rows: ['hairStyle', 'hairColor'] },
+    { label: 'Eyebrows', rows: ['browShape', 'browColor', '@sliders Eyebrows'] },
+    { label: 'Eyes', rows: ['@sliders Eyes', 'eyeColorR', 'eyeColorL', 'lashLen', 'lashColor'] },
+    { label: 'Nose', rows: ['@sliders Nose'] },
+    { label: 'Mouth', rows: ['@sliders Mouth'] },
+    { label: 'Facial Hair', rows: ['facialShape', 'facialColor'] },
+    { label: 'Makeup 1', rows: ['@makeup 0'] },
+    { label: 'Makeup 2', rows: ['@makeup 1'] },
+    { label: 'Makeup 3', rows: ['@makeup 2'] },
+  ],
+  hunterNewTitle: "A new hunter: no armor, its body type's first hairstyle and first Character Type, the character creator's first preset's colors, the equipment preview's pose",
   // GUILD INFO: MH Rise's Guild Card is not read -- no Hunter Rank bands, so no name plate (the base's rule) and no titles
   guildInfo: { hrBands: null, titles: null, icons: null, iconCells: {}, font: "'Segoe UI', system-ui, sans-serif" },
   // the armour's own slot words (READ: data/Define/Player/Armor/<Head|Chest|Arm|Waist|Leg>)

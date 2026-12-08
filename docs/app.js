@@ -1,8 +1,9 @@
 // The MH Rise Armor Viewer, a basic first version (Raven, 2026-12-07: "Using the MHGU Armor Viewer as a basis, I would
-// like an Armor Viewer"). One figure: a hunter in MH Rise: Sunbreak's own armour pieces, face and hairstyle, in the bind
-// pose. MH Rise's shading is not decoded, so it draws under generic lighting (render/piece.js). Not read yet, so not
-// offered: the hunter's motions, weapons, the Guild Card, the character creator's presets and face shapes -- their
-// panels are hidden or say so.
+// like an Armor Viewer"). One figure: a hunter in MH Rise: Sunbreak's own armour pieces, face and hairstyle, in the
+// game's own motions (the hub's motion lists, 2026-12-07). The colour rules are the game's own shaders' (READ 2026-12-08:
+// render/piece.js); its lighting, gloss and metal are not, so it draws under generic lighting. The face takes the
+// character creator's own rows (the Hunter panel's tabs, 2026-12-08), its eyebrows, facial hair and makeup among them. Not read
+// yet, so not offered: weapons, the Guild Card -- their panels are hidden or say so.
 //
 // Forked from the MHW Armor Viewer's app.js (2026-12-07) on THE SHARED VIEWER BASE (docs/base; the plan:
 // C:\Coding Repos\VIEWER-BASE-PLAN.md): the render core and the UI -- Hunter Slots, Armor Pieces, Hunter, the Lighting,
@@ -22,8 +23,8 @@ import { setBiasUnitsPerStep } from './base/render/material.js';
 import { PoseDriver } from './base/render/pose.js';
 import { playerBone, gidBonesOf } from './base/render/skeleton.js';
 import { createFloorGrid } from './base/render/grid.js';
-import { loadPiece, releasePiece, restoreBind, dyeShow } from './render/piece.js?v=2';
-import * as adapter from './adapter.js?v=2';
+import { loadPiece, releasePiece, restoreBind, dyeShow, SKIN_K, bindFaceMaps, bindScalp } from './render/piece.js?v=7';
+import * as adapter from './adapter.js?v=6';
 import { createLightingPanel } from './base/ui/lighting-panel.js';
 import { createEffectsPanel } from './base/ui/effects-panel.js';
 import { createGuildPanel } from './base/ui/guild-panel.js';
@@ -92,10 +93,10 @@ function setIcon(btn, key){ btn.querySelector('svg').innerHTML = ICON[key]; }
 function setLabel(btn, label, tip){ btn.setAttribute('aria-label', label); btn.title = label + ': ' + tip; }
 
 // ---- pose ----------------------------------------------------------------------------------------------------------------
-// The game's own motions (armor.json poses: the hm\common lists), played on an off-screen proxy and copied to every piece
+// The game's own motions (armor.json poses: the hub's motion lists, scripts/build_poses.py), played on an off-screen proxy and copied to every piece
 // by bone id each frame (base/render/pose.js), as the MHFU and GU Armor Viewers play theirs.
-//   THE PROXY is the gender's RIG (poses/rig_<g>.glb: the innerwear body's skeleton, the one model that carries every
-// bone the motions drive), its nodes named "<id>:<id>" with an "_s" leaf, as every piece's are. No mesh is skinned to
+//   THE PROXY is the gender's RIG (poses/rig_<g>.glb: the gender's base skeleton, player/mod/<g>/bone/<g>_shadow.mesh,
+// which carries every bone the motions drive), its nodes named "<id>:<id>" with an "_s" leaf, as every piece's are. No mesh is skinned to
 // all of it, so the base's skin-indexed lookup is handed a mesh-free skinned rig over its leaves (the MHFU app's way).
 //   THE CLIPS are one file per motion list, shared by both genders (the two bodies list their bones in a different
 // order, so the files name bones by id): the list's animations are bound to the rig of the gender shown, by name.
@@ -310,12 +311,63 @@ const wClass = name => W_CLASSES.find(c => c.name === name) || null;
 // THE WEAPON: the MHFU app's shape, kept empty.
 const PIG_DEFAULT = { helm: 'default', body: 'default', arm: 'default', wst: 'default', leg: 'default' };
 // THE COLOURS (col): one per Hunter panel colour row, null = Default (the material file's own colour) or '#rrggbb'.
-const COLOUR_PARTS = ['hair', 'eyeR', 'eyeL'];
-const DEFAULTS = { g: 'f', type: 'all', helm: 0, body: 0, arm: 0, wst: 0, leg: 0, face: 0, hair: 0, cloth: 0,
-                   col: { hair: null, eyeR: null, eyeL: null },
-                   hairUnder: 0,        // the viewer's own switch: 1 = the hairstyle is drawn under a helm (as it is)
+// brow, facial, mk1-3: Brow Color, Facial Hair Color, each Makeup's Color -- their Default is the loaded preset's own
+const COLOUR_PARTS = ['hair', 'eyeR', 'eyeL', 'lash', 'brow', 'facial', 'mk1', 'mk2', 'mk3'];
+const FACE_COLOURS = ['brow', 'facial', 'mk1', 'mk2', 'mk3'];
+// THE FACE (armor.json face; scripts/build_viewer.py read_face has what is READ and INFERRED). `chara` holds the
+// character creator's values for the hunter's face, null = the body type's first Character Type as its first preset
+// has it:
+//   ct, ft   Character Type (a place in the body type's 15) and Face Type (0-4: that type's five presets)
+//   sl       the creator's 27 sliders in menu order. The 13 with a face shape are drawn; the others (the brows, eyes
+//            and mouth the game moves by bones) are carried as the preset has them
+//   skin     Skin Tone [X, Y], a place on the skin tone map        age, muscle   Age, Muscle Definition
+//   lash     Eyelash Length 1-3
+//   brow     Brow Shape, facial: Facial Hair Shape (the creator's numbers as a preset holds them)
+//   makeup   Makeup 1-3, each [Type, Vertical Position, Horizontal Position, Vertical Size, Horizontal Size, Glossy,
+//            Metallic, Transparent, Luminous]. Glossy and Metallic are carried, not drawn (the viewer binds no gloss
+//            or metal on any material). Their colours are Hunter panel rows (COLOUR_PARTS).
+const FACE = DATA.face || null;
+const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+function presetChara(g, ct, ft){
+  const types = FACE.types[g];
+  ct = Number.isInteger(ct) && ct >= 0 && ct < types.length ? ct : 0;
+  ft = [0, 1, 2, 3, 4].includes(ft) ? ft : 0;
+  const r = DATA.presets[types[ct].preset][ft];
+  return { ct, ft, sl: r.sl.slice(), skin: r.skin.slice(), age: r.age, muscle: r.muscle, lash: r.lash,
+           brow: r.brow, facial: r.facial, makeup: r.makeup.map(m => [m[0], m[1], m[2], m[3], m[4], m[6], m[7], m[8], m[9]]) };
+}
+// the creator's colour (Hue 0-360, Saturation and Contrast 0-100) as the '#rrggbb' of its linear value, the build's way
+// (scripts/build_viewer.py hsv_rgb, hexof: INFERRED there)
+function hsvHex(c){
+  const h = (c[0] % 360) / 60, s = c[1] / 100, v = c[2] / 100;
+  const f = n => { const k = (n + h) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  const enc = x => (x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055);
+  return '#' + [f(5), f(3), f(1)].map(x => Math.round(clampN(enc(x), 0, 1) * 255).toString(16).padStart(2, '0')).join('');
+}
+// a saved face, every field type-guarded onto its preset
+function charaOf(c, g){
+  if (!FACE || !c || typeof c !== 'object') return null;
+  const o = presetChara(g, c.ct, c.ft);
+  if (Array.isArray(c.sl) && c.sl.length === o.sl.length && c.sl.every(Number.isFinite)) o.sl = c.sl.map(v => clampN(v, -2, 2));
+  if (Array.isArray(c.skin) && c.skin.length === 2 && c.skin.every(v => Number.isInteger(v) && v >= 0 && v <= 255)) o.skin = c.skin.slice();
+  if (Number.isFinite(c.age)) o.age = clampN(c.age, -1, 1);
+  if (Number.isFinite(c.muscle)) o.muscle = clampN(c.muscle, 0, 1);
+  if ([1, 2, 3].includes(c.lash)) o.lash = c.lash;
+  if (Number.isInteger(c.brow) && c.brow >= 0 && c.brow <= 32) o.brow = c.brow;
+  if (Number.isInteger(c.facial) && c.facial >= 1 && c.facial <= 28) o.facial = c.facial;
+  if (Array.isArray(c.makeup) && c.makeup.length === 3 && c.makeup.every(m => Array.isArray(m) && m.length === 9 && m.every(Number.isFinite)))
+    o.makeup = c.makeup.map(m => [clampN(m[0] | 0, 1, 72), clampN(m[1], 0, 1), clampN(m[2], 0, 1), clampN(m[3], 0.25, 2), clampN(m[4], 0.25, 2),
+                                  clampN(m[5], 0, 1), clampN(m[6], 0, 1), clampN(m[7], 0, 1), clampN(m[8], 0, 1)]);
+  return o;
+}
+const DEFAULTS = { g: 'f', type: 'all', helm: 0, body: 0, arm: 0, wst: 0, leg: 0, face: 0,
+                   hair: adapter.defaultHair('f'),    // a place in the one list of 62 hairstyles (adapter.js)
+                   hl: 62,              // that list's mark: a save without it held a per-gender place (hunterOf)
+                   cloth: 0,
+                   col: { hair: null, eyeR: null, eyeL: null, lash: null, brow: null, facial: null, mk1: null, mk2: null, mk3: null },
+                   chara: null,         // the face's creator values (above); null = the first preset of the body type
                    pig: clone(PIG_DEFAULT), pigDev: [null, null, null, null, null],
-                   pose: { list: '', clip: '' },
+                   pose: adapter.defaultPose(),   // the equipment preview's loop (adapter.js)
                    weapon: { cls: '', model: '', drawn: false, stance: '', attach: '' } };
 function pigRowOf(v){
   if (v && typeof v === 'object' && typeof v.on === 'boolean' && isHex(v.hex)) return { on: v.on, hex: v.hex.toLowerCase() };
@@ -328,7 +380,9 @@ function hunterOf(h){
   if (h.g === 'f' || h.g === 'm') o.g = h.g;
   for (const k of SLOTS) if (Number.isInteger(h[k]) && h[k] >= 0) o[k] = h[k];
   for (const k of ['face', 'hair']) if (Number.isInteger(h[k]) && h[k] >= 0) o[k] = h[k];
-  if (h.hairUnder === 0 || h.hairUnder === 1) o.hairUnder = h.hairUnder;
+  // a save from before the hairstyles were one list: its place was in its own gender's files
+  if (h.hl !== DEFAULTS.hl && Number.isInteger(h.hair)) o.hair = h.hair + adapter.hairShift(o.g);
+  o.chara = charaOf(h.chara, o.g);
   if (h.col && typeof h.col === 'object') for (const k of COLOUR_PARTS) if (isHex(h.col[k])) o.col[k] = h.col[k].toLowerCase();
   if (h.pig && typeof h.pig === 'object') for (const s of SLOTS) o.pig[s] = pigRowOf(h.pig[s]);
   if (h.pose && typeof h.pose === 'object' && typeof h.pose.list === 'string' && typeof h.pose.clip === 'string')
@@ -384,30 +438,50 @@ function modelFor(slot){
 const pieceRec = slot => { const k = modelFor(slot); return k ? DATA.pieces[k] || null : null; };
 
 // ---- the hunter's colours (base/ui/colour-rows.js; game.js colourParts) -----------------------------------------------------
-// Hair Color, Pupil Color (Right) and (Left): the character creator's own rows and words. How the game's shaders apply
-// them is NOT read; each is applied the way the maps suggest (render/piece.js, INFERRED):
-//   hair  PL_Hair of the hairstyle: albedo x colour
-//   eyes  PL_NPC_eye: the iris x colour (render/piece.js eyeMaterial)
-// A row's state is the base's: null (or 'default') = Default, or a '#rrggbb'. DEFAULT IS THE MATERIAL FILE'S OWN COLOUR
-// (the hair's Hair_Color, white in every hairstyle's file; the face's Eye_Color): the character creator's presets are
-// not read, so there is no "first preset" to start from. The colours are sRGB as picked and multiply in linear light.
+// Hair Color, Pupil Color (Right) and (Left), Eyelash Color, Brow Color, Facial Hair Color and each Makeup's Color: the
+// character creator's own rows and words. The shaders' rules are READ (render/piece.js):
+//   hair  PL_Hair of the hairstyle: Hair_Color x the map
+//   eyes  PL_NPC_eye: the iris region x Eye_Color (render/piece.js eyeMaterial)
+//   face  PL_EditFace: the brows, facial hair and three makeup layers (applyChara below)
+// A row's state is the base's: null (or 'default') = Default, or a '#rrggbb'. DEFAULT IS THE LOADED CHARACTER TYPE / FACE
+// TYPE'S OWN COLOUR (armor.json presets; defaultColourOf). A creator colour is taken as a linear value (INFERRED: the first
+// preset's eye colour is the face file's Eye_Color, number for number), shown on a row as its sRGB hex.
 const colourOf = part => { const v = colourRows.charColor[part]; return isHex(v) ? v.toLowerCase() : null; };
-const ownColours = DATA.defaults || {};     // { hair: '#rrggbb', eye: '#rrggbb' } from the material files
+const ownColours = DATA.defaults || {};     // { hair, eye: '#rrggbb' }: the creator's first preset (build_viewer.py)
 function defaultColourOf(part){
-  const v = ownColours[part === 'hair' ? 'hair' : 'eye'];
+  if (FACE){
+    // EVERY ROW'S DEFAULT IS THE LOADED CHARACTER TYPE / FACE TYPE'S OWN COLOUR (armor.json presets): a preset is one
+    // look -- its brows and facial hair are coloured to go with its hair (the second male type is blond throughout)
+    const c = charaNow(), r = DATA.presets[FACE.types[state.g][c.ct].preset][c.ft];
+    const own = { hair: r.hair, eyeR: r.eyeR, eyeL: r.eyeL, lash: r.lashColor, brow: r.browColor, facial: r.facialColor };
+    const v = FACE_COLOURS.includes(part) && part[0] === 'm' ? r.makeup[+part[2] - 1][5] : own[part];
+    if (Array.isArray(v)) return hsvHex(v);
+  }
+  const v = ownColours[part === 'hair' || part === 'lash' ? part : 'eye'];
   return isHex(v) ? v : null;
 }
 const colourNow = part => colourOf(part) || defaultColourOf(part);
+const _scalpCol = new THREE.Color();
 function applyHunterColours(){
-  const hair = colourOf('hair'), eye = { r: colourOf('eyeR'), l: colourOf('eyeL') };
+  const hair = colourOf('hair'), eye = { r: colourOf('eyeR'), l: colourOf('eyeL') }, lash = colourOf('lash');
   for (const [k, root] of Object.entries(mounted)){
+    if (k === 'face' && root.userData.ownFace === false) continue;      // a head piece's own face (refresh)
     for (const mat of (root.userData.mats || [])){
       const ud = mat.userData, type = (ud.mdf || {}).type;
       if (type === 'PL_Hair' && k === 'hair'){
-        if (hair) mat.color.set(hair);
-        else if (Array.isArray(ud.color)) mat.color.setRGB(ud.color[0], ud.color[1], ud.color[2]);
+        // the row's own colour, else the loaded preset's (the hair files' own Hair_Color is white in every file)
+        mat.color.set(hair || defaultColourOf('hair'));
+      } else if (ud.face){
+        // the scalp under the hair takes the hair's colour (the face shader's Hair_Color)
+        _scalpCol.set(hair || defaultColourOf('hair') || '#000000');
+        ud.face.scalpColor.value.set(_scalpCol.r, _scalpCol.g, _scalpCol.b, ud.face.scalp.value ? 1 : 0);
+      } else if (type === 'Eyelash'){
+        // Eyelash Color: the row's, else the loaded preset's, else the lash material's own Eyelash_Color (black)
+        const c = lash || defaultColourOf('lash');
+        if (c) mat.color.set(c); else if (Array.isArray(ud.color)) mat.color.setRGB(ud.color[0], ud.color[1], ud.color[2]);
       } else if (ud.eye){
-        const c = eye[ud.eye.side];
+        // Pupil Color: the row's, else the loaded preset's, else the face material's own Eye_Color
+        const c = eye[ud.eye.side] || defaultColourOf(ud.eye.side === 'l' ? 'eyeL' : 'eyeR');
         if (c) ud.eye.colour.value.set(c); else ud.eye.colour.value.setRGB(ud.eye.own[0], ud.eye.own[1], ud.eye.own[2]);
       }
     }
@@ -418,7 +492,7 @@ const colourRows = createColourRows(GAME, {
   get saveState(){ return saveState; },
   scene,
   defaultColour: part => defaultColourOf(part),
-  applyColours: () => { applyHunterColours(); if (armourReady) applyArmourColours(); },
+  applyColours: () => { applyHunterColours(); applyChara(); if (armourReady) applyArmourColours(); },
 });
 colourRows.buildColorLists();
 // the rows' state as the hunter holds it, and back onto the rows
@@ -477,8 +551,8 @@ function applyPigRows(pig, pigDev){
   pigPanel.applySlotDev(pigDev || [null, null, null, null, null]);
   readSlotPigments(); paintDyeable();
 }
-// THE DYE MASK (the Pigment panel's tick): every piece with a colour mask in dim grey, its region A red and its region B
-// green (render/piece.js dyeShow)
+// THE DYE MASK (the Pigment panel's tick): every piece with a colour mask in grey, the region a pigment changes in
+// magenta (render/piece.js dyeShow)
 const maskCb = document.getElementById('maskdbg');
 maskCb.checked = false;
 if (maskCb.closest('label')) maskCb.closest('label').title = "The piece's color mask: the red region (the one a pigment changes here) and the green region";
@@ -553,6 +627,123 @@ function alignMounts(){
   }
 }
 
+// THE HEAD UNDER A HELM, AS THE GAME'S FILES HAVE IT (Raven, 2026-12-08: "we should be dynaically adjusting them per helm
+// as the game does"; "We replicate the game"). A helm's own .user file is a snow.player.PlayerUserDataPartsHelm:
+//   1 its FaceInfo, for the helm as a whole (adapter.js helmFace): the first bool takes the HEAD away, face and hair
+//     both -- the helms and masks that close over the whole head (INFERRED: 98 files, 41 of which hide no hairstyle
+//     or only some in their hair records, and drawn by those the hair stands through the helm on every side);
+//   2 a HairInfo per hairstyle (adapter.js helmHair): whether the hairstyle is drawn, and the weights of its five
+//     blend shapes -- the helm pressing it flat at the front, the top, the middle, underneath (the glb's morph
+//     targets). Both readings are INFERRED (scripts/build_viewer.py read_helm_hair);
+//   3 the head under the hair is painted in the hair's colour by the face's own shader, from the hairstyle's colour
+//     map (refresh: THE SCALP; render/piece.js), so no bare skin shows where the hair is pressed flat or hidden.
+// NOT ACTED ON: HairInfo's int and second bool (not read: what they do is in the game's code). The int is on the
+// helms that close over the crown, for the fuller hairstyles, and very likely makes the hair fit there by a rule not
+// read -- so some of those still stand through their helm's top here. A TAIL OR ORNAMENT (the hairstyle's mesh
+// group 1) has no field of its own in the file: it is drawn wherever its hairstyle is.
+// THE HELM DRIVES IT, AND NOTHING ELSE: the Hunter panel's Hair Under Helm and Head Under Helm rows are gone (Raven,
+// 2026-12-08: "remove the options to hide the head and hair. I want the helms themselves to drive that."); a saved
+// hunter's old hairUnder / headUnder are not read.
+// window.__view.hairDev({ hide, weights }) overrides the rule, to look at one (cleared by hairDev()).
+let hairDevRule = null;
+function hairRule(){
+  if (hairDevRule) return hairDevRule;
+  const helm = modelFor('helm');
+  if (!helm) return null;
+  // no hair where the helm's FaceInfo takes the whole head away (above), whatever its hair records hold
+  if (adapter.helmFace(helm).head) return { hide: true, weights: [] };
+  return adapter.helmHair(helm, state.hair);
+}
+function applyHairShapes(rule){
+  const root = mounted.hair, w = (rule && rule.weights) || [];
+  if (!root) return;
+  root.traverse(o => {
+    const inf = o.morphTargetInfluences;
+    if (inf) for (let i = 0; i < inf.length; i++) inf[i] = w[i] || 0;
+  });
+}
+
+// THE FACE AS THE CREATOR SETS IT (state.chara; armor.json face). On the face model: its Character Type's blend shape
+// at 1 and each drawn slider's shape at the value's size -- the _Plus shape for a positive value, the _Minus for a
+// negative (INFERRED: the pairs' names and the sliders' limits, which reach +-1.2; how the game weights a shape is in
+// no file read); Eyelash Length as the band of the lash map the lashes show; and the face material's own numbers
+// (render/piece.js faceMaterial has what the shader does with each, READ). HOW A ROW BECOMES A NUMBER IS INFERRED
+// (scripts/build_viewer.py read_face has the reasons): Age and Muscle Definition as they are; Brow Shape 1-16 the
+// first set of the eyebrow map, 17 and up the second; Facial Hair Shape and a Makeup's Type as the map's number;
+// a Makeup's positions as the offsets, its sizes x PAINT_SIZE, Transparent as the colour's alpha, Luminous as the
+// light it gives off.
+// On every model: THE SKIN TONE. READ (the skin shaders): the tone map is sampled at max(u, 0.1) x 0.99 each way and
+// multiplies the colour map with SKIN_K and the material's Adjuatment_color. INFERRED: u, v = the creator's X, Y / 255.
+function charaNow(){ return state.chara || (FACE ? presetChara(state.g, 0, 0) : null); }
+// A MAKEUP'S SCALE AT A SIZE OF 1.0 (INFERRED, by the fit; Raven, 2026-12-08: "Make Up 1 is likely meant to color the
+// lips, but it colors the surrounding area"). The face file's own A_PaintMapScale is 3, and at 3 every design is half
+// as large again as the face: laid over the colour map by the shader's rule, at 2 the eyeliner runs along the eyelid
+// at the eye's own width, the lip designs cover the lips, and the full-face mask's eye holes, nose and mouth sit on
+// the face's (every preset's eye and lip rows hold sizes of 1.0). So the creator sets the scale, as it sets the offsets.
+const PAINT_SIZE = 2;
+let skinPal = null;                       // the skin tone map's pixels, once loaded
+const _tone = new THREE.Color(), _fc = new THREE.Color(), WHITE = new THREE.Color(1, 1, 1);
+// where on the tone map the shader reads for a Skin Tone (0-1 each way), and that texel
+const skinAt = v => Math.max(v / 255, 0.1) * 0.99;
+function skinTexel(skin){
+  if (!skinPal) return null;
+  const px = (v, n) => clampN(Math.floor(skinAt(v) * n), 0, n - 1);
+  const i = (px(skin[1], skinPal.height) * skinPal.width + px(skin[0], skinPal.width)) * 4, d = skinPal.data;
+  return [d[i], d[i + 1], d[i + 2]];
+}
+function skinHex(skin){
+  const t = skinTexel(skin);
+  return t ? '#' + t.map(v => v.toString(16).padStart(2, '0')).join('') : null;
+}
+function applyChara(){
+  const c = charaNow();
+  if (!c) return;
+  const face = mounted.face;
+  if (face && face.userData.ownFace !== false){
+    const type = FACE.types[state.g][c.ct];
+    face.traverse(o => {
+      const inf = o.morphTargetInfluences;
+      if (!inf) return;
+      inf.fill(0);
+      if (type && type.shape < inf.length) inf[type.shape] = 1;
+      FACE.sliders.forEach((s, i) => {
+        const v = c.sl[i] || 0;
+        if (s.plus != null && v) inf[v > 0 ? s.plus : s.minus] = Math.abs(v);
+      });
+    });
+    const M = FACE.mat, lin = part => _fc.set(colourNow(part) || '#000000');
+    for (const mat of face.userData.mats || []){
+      const f = mat.userData.face, lash = mat.userData.lash;
+      if (f){
+        f.age.value = c.age; f.muscle.value = c.muscle;
+        f.brow.value.set(c.brow > 16 ? c.brow - 16 : c.brow, M.browScale, c.brow > 16 ? 1 : 0, 0);
+        let k = lin('brow'); f.browColor.value.set(k.r, k.g, k.b, M.browColor[3]);
+        f.beard.value = c.facial;
+        k = lin('facial'); f.beardColor.value.set(k.r, k.g, k.b, M.beardColor[3]);
+        c.makeup.forEach((m, i) => {
+          f.paint.value[i].set(m[0], PAINT_SIZE * m[4], PAINT_SIZE * m[3], 0);
+          f.paintOff.value[i].set(m[2], m[1], m[8], 0);
+          k = lin('mk' + (i + 1)); f.paintCol.value[i].set(k.r, k.g, k.b, m[7]);
+        });
+      }
+      // the lash map's bands are long, medium, short from the top and the mesh's UVs lie on the band of the material's
+      // own EyelashMapNum (2): Eyelash Length 1 / 2 / 3 slides the map by a third each way
+      if (lash && mat.map) mat.map.offset.y = (lash.num - c.lash) / 3;
+    }
+  }
+  const t = skinTexel(c.skin);
+  const tone = t ? _tone.setRGB(t[0] / 255, t[1] / 255, t[2] / 255, THREE.SRGBColorSpace) : WHITE;
+  for (const [k, root] of Object.entries(mounted)){
+    for (const mat of root.userData.mats || []){
+      const sk = mat.userData.skin, f = mat.userData.face;
+      // the hunter's own face takes the tone inside its shader, under the makeup (render/piece.js)
+      if (f && !(k === 'face' && root.userData.ownFace === false)) f.skin.value.copy(tone);
+      if (!sk) continue;
+      const w = sk.tone ? tone : WHITE;
+      mat.color.setRGB(SKIN_K[0] * sk.adjust[0] * w.r, SKIN_K[1] * sk.adjust[1] * w.g, SKIN_K[2] * sk.adjust[2] * w.b);
+    }
+  }
+}
 let loads = 0;
 function setLoading(on){
   loads = Math.max(0, loads + (on ? 1 : -1));
@@ -563,14 +754,32 @@ async function refresh(){
   try {
     const chars = DATA.chars[state.g];
     const jobs = SLOTS.map(slot => mountOne(slot, pieceRec(slot)));
-    jobs.push(mountOne('face', DATA.pieces[chars.face[adapter.faceModel()]] || null));
-    // THE HAIRSTYLE UNDER A HELM. Each helm's own .user file holds a record per hairstyle (five numbers and flags: how
-    // the game tucks or hides that hairstyle under it); they are NOT decoded. So the page has its own switch (the
-    // Hunter panel's Hair Under Helm): hidden under any helm, or drawn as it is.
-    const bare = worn('helm') && !state.hairUnder;
-    jobs.push(mountOne('hair', bare ? null : DATA.pieces[chars.hair[state.hair]] || null));
+    // THE FACE UNDER A HELM. A head piece of the game's table of six (the "Fiorayne Face" kind) comes with a face of
+    // its own, drawn in place of the hunter's (adapter.js faceFor). Otherwise the helm's own FaceInfo says whether
+    // the head is drawn at all (adapter.js helmFace; hairRule takes the hair by the same flag).
+    const helmKey = modelFor('helm');
+    const otherFace = adapter.faceFor(helmKey);
+    const headOff = !!helmKey && adapter.helmFace(helmKey).head;
+    const faceRec = otherFace ? DATA.pieces[otherFace] : headOff ? null : DATA.pieces[chars.face[adapter.faceModel()]];
+    jobs.push(mountOne('face', faceRec || null));
+    // THE HAIRSTYLE UNDER A HELM (hairRule below): not drawn where the helm's record says so
+    const rule = hairRule();
+    jobs.push(mountOne('hair', rule && rule.hide ? null : DATA.pieces[chars.hair[state.hair]] || null));
     jobs.push(refreshWeapon());
     await Promise.all(jobs);
+    // a head piece's own face keeps its own eyes, lashes and skin: none of the creator's rows are the hunter's there
+    if (mounted.face){
+      mounted.face.userData.ownFace = !otherFace;
+      // the eyebrow, facial hair and makeup maps, once per face material
+      if (FACE) await Promise.all((mounted.face.userData.mats || []).filter(m => m.userData.face && !m.userData.face.maps.brow.value)
+        .map(m => bindFaceMaps(m, FACE.maps)));
+      // THE SCALP: the hunter's hairstyle paints the head under it, drawn or not (render/piece.js bindScalp) -- what
+      // shows where a helm presses the hair flat, and under a helm that hides it, is hair-coloured, as in the game
+      const scalp = (DATA.pieces[chars.hair[state.hair]] || {}).scalp || null;
+      await Promise.all((mounted.face.userData.mats || []).filter(m => m.userData.face).map(m => bindScalp(m, scalp)));
+    }
+    applyHairShapes(rule);
+    applyChara();
     alignMounts();
     applyAllColours();
     if (camBar.wireOn) camBar.paintWire();
@@ -646,7 +855,310 @@ const hunterPanel = createHunterPanel(GAME, {
   setClothing: async () => {},
   onPoseChange: v => onPoseChange(v),
 });
-document.getElementById('hairUnder').addEventListener('change', async e => { state.hairUnder = +e.target.value ? 1 : 0; await refresh(); });
+// ---- the creator's face rows (armor.json face), built into the Hunter panel's tabs (buildHunterTabs, below) ----------------
+// Character Type and Face Type load that preset's face (its sliders, Skin Tone, Age, Muscle Definition, Eyelash Length,
+// Brow Shape, Facial Hair Shape and the three Makeups), as picking one does in the creator (INFERRED); its Hairstyle
+// number is not understood. Every colour row's Default -- hair, pupils, eyelashes, brows, facial hair, the Makeups --
+// is the loaded preset's own (defaultColourOf). A Makeup is picked from the map's own designs, None first (Raven,
+// 2026-12-08: "Make up and markings also should be optional and selectioon based"), and its Color row sits with it
+// ("Move make up color selections to where Makeup options are selected": the base's row, moved under its Type).
+// A slider runs between its Character Type's own limits (INFERRED: the preset file's pairs); a Makeup's position and
+// size rows run over the viewer's own ranges (the creator's limits for them are not read).
+const MK = [0, 1, 2];
+const pad2 = n => String(n).padStart(2, '0');
+const numLabel = n => (n === 1 ? 'None' : 'Type ' + pad2(n - 1));
+// WHERE A MAKEUP DESIGN USUALLY SITS: the [Vertical, Horizontal] Position the creator's presets most often hold for its
+// Type (the eye designs 0.71, the lip designs 0.3 ...), else the face file's own offsets (the middle of the face).
+// The viewer's own help: picking a design in an empty Makeup puts it there, since an empty row's positions are 0, 0.
+const MK_AT = (() => {
+  const c = {};
+  for (const p of DATA.presets || []) for (const r of p) for (const m of r.makeup){
+    if (m[0] === 1) continue;
+    const o = c[m[0]] || (c[m[0]] = {}), k = m[1] + ',' + m[2];
+    o[k] = (o[k] || 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(c).map(([n, o]) => [n, Object.entries(o).sort((a, b) => b[1] - a[1])[0][0].split(',').map(Number)]));
+})();
+const mkAt = n => MK_AT[n] || (FACE ? FACE.mat.paintOffset.slice().reverse() : [0.5, 0.5]);
+// A DESIGN'S PICTURE: its cell of the makeup map (six by six; the red channel's designs are numbers 1-36, the blue
+// channel's 37-72: render/piece.js), light on dark. '' until the map has loaded.
+let paintPix = null;
+const thumbs = new Map();
+function paintThumb(n){
+  if (!paintPix || n === 1) return '';
+  if (thumbs.has(n)) return thumbs.get(n);
+  const N = 44, cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const cx = cv.getContext('2d'), out = cx.createImageData(N, N);
+  const k = (n - 1) % 36, ch = n > 36 ? 2 : 0, W = paintPix.width, H = paintPix.height;
+  // the picture is the design's own square of its cell (most designs fill a small part of theirs), with a margin
+  const x0 = Math.ceil((k % 6) / 6 * W), y0 = Math.ceil(Math.floor(k / 6) / 6 * H), cw = Math.floor(W / 6), chh = Math.floor(H / 6);
+  let l = cw, r = -1, t = chh, b = -1;
+  for (let y = 0; y < chh; y++) for (let x = 0; x < cw; x++)
+    if (paintPix.data[((y0 + y) * W + x0 + x) * 4 + ch] > 24){ if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
+  if (r < 0){ l = t = 0; r = cw - 1; b = chh - 1; }
+  const side = Math.min(Math.min(cw, chh), Math.max(r - l, b - t) * 1.25 + 8);
+  const bx = Math.min(Math.max((l + r) / 2 - side / 2, 0), cw - side), by = Math.min(Math.max((t + b) / 2 - side / 2, 0), chh - side);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){
+    const sx = Math.min(W - 1, Math.floor(x0 + bx + (x + 0.5) / N * side)), sy = Math.min(H - 1, Math.floor(y0 + by + (y + 0.5) / N * side));
+    const v = 34 + paintPix.data[(sy * W + sx) * 4 + ch] * 221 / 255, o = (y * N + x) * 4;
+    out.data[o] = out.data[o + 1] = out.data[o + 2] = v; out.data[o + 3] = 255;
+  }
+  cx.putImageData(out, 0, 0);
+  const url = cv.toDataURL();
+  thumbs.set(n, url);
+  return url;
+}
+const MK_TILE = 'display:block;width:100%;aspect-ratio:1;border-radius:4px;background:#222 center/cover no-repeat;';
+// a Makeup's grid of designs: None, then every number of the map that draws (and the hunter's own, if it draws nothing)
+function paintMakeupGrid(i){
+  const grid = document.getElementById('mk' + i + 'Grid');
+  if (!grid || grid.style.display === 'none') return;
+  const now = charaNow().makeup[i][0];
+  const list = [1].concat(FACE.paints.filter(n => n !== 1));
+  if (!list.includes(now)) list.push(now);
+  grid.innerHTML = list.map(n => '<button type="button" data-n="' + n + '" title="' + numLabel(n) + (n !== 1 && !FACE.paints.includes(n) ? ' (draws nothing)' : '') +
+    '" aria-pressed="' + (n === now) + '" style="padding:2px;border-radius:6px;cursor:pointer;background:transparent;color:inherit;border:2px solid ' +
+    (n === now ? 'currentColor' : 'transparent') + '"><span style="' + MK_TILE + (n === 1 ? 'display:grid;place-items:center;font-size:10px' : "background-image:url('" + paintThumb(n) + "')") +
+    '">' + (n === 1 ? 'None' : '') + '</span></button>').join('');
+}
+// a select's options from the numbers that draw, the hunter's own value kept even when it is not one of them
+function fillNums(id, list, v, label){
+  const el = document.getElementById(id);
+  const all = list.includes(v) ? list : list.concat([v]).sort((a, b) => a - b);
+  el.innerHTML = all.map(n => '<option value="' + n + '">' + label(n) + (list.includes(n) ? '' : ' (draws nothing)') + '</option>').join('');
+  el.value = String(v);
+}
+// THE HUNTER PANEL'S TABS (Raven, 2026-12-08: "a tabbed panel. This is to break up the Hunter panel and allow us to
+// integrate face panel content"). The base builds the Hunter panel as one column of rows (base/ui/hunter-tab.js, from
+// game.js hunterRows); here its body becomes a strip of tabs with a pane each, and the creator's face rows -- the old
+// Face panel, which is gone -- are built into the same panes. WHICH TAB HOLDS WHAT is game.js hunterTabs: the
+// creator's own menu, in its order. A base row is moved by its input's id (the base wires its controls by id, so a
+// moved row works as it did); a row no tab names stays in the first pane; a tab with nothing in it is not shown. The
+// open tab is a view preference of its own (localStorage, like the base's), not part of a hunter.
+const hunterBody = (el => el && el.closest('.panel-body'))(document.getElementById('genderSel'));
+const HUNTER_TABS = GAME.hunterTabs || [];
+const HUNTER_TAB_KEY = GAME.storagePrefix + '-hunter-tab';
+let faceBuilt = false;
+const FACE_ROWS = FACE ? FACE.sliders.map((s, i) => ({ s, i })).filter(r => r.s.plus != null) : [];
+function buildHunterTabs(){
+  if (!FACE || !hunterBody || !HUNTER_TABS.length) return;
+  const W = FACE.words, esc_ = t => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const val = id => '<span id="' + id + 'V" style="float:right;font-variant-numeric:tabular-nums"></span>';
+  const range = (id, label, min, max, step, title) => '<div class="field"><label for="' + id + '">' + esc_(label) + val(id) +
+    '</label><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" title="' + esc_(title) + '"></div>';
+  // THE BLOCKS a tab can name ('@' + a name, game.js hunterTabs): the creator's rows that are this page's own
+  const sliderRows = g => FACE_ROWS.filter(r => r.s.group === g).map(r =>
+    range('fs' + r.i, r.s.label, -1, 1, 0.01, "The character creator's " + r.s.label)).join('');
+  // a Makeup: the creator's rows and words; its Color is a base row, moved under its Type below
+  const makeup = i => {
+    const id = 'mk' + i, name = W.makeup[i];
+    return '<div class="field"><label for="' + id + 'Pick">' + esc_(W.type) + '</label>' +
+      '<button type="button" id="' + id + 'Pick" class="btn" aria-expanded="false" title="' + esc_(name) + ': pick one of the game\'s makeup and marking designs, or None" style="display:flex;align-items:center;gap:8px;width:100%;text-align:left">' +
+      '<span id="' + id + 'Thumb" style="' + MK_TILE + 'width:30px;flex:none"></span><span id="' + id + 'Name" style="flex:1"></span><span aria-hidden="true">&#9662;</span></button>' +
+      '<div id="' + id + 'Grid" style="display:none;grid-template-columns:repeat(6,1fr);gap:2px;margin-top:6px;max-height:232px;overflow-y:auto"></div></div>' +
+      '<div id="' + id + 'Rows" class="htab-pane">' +
+      range(id + 'V', W.v, 0, 1, 0.01, name + ': up the face (0.71 sits on the eyes, 0.3 on the lips)') +
+      range(id + 'H', W.h, 0, 1, 0.01, name + ': across the face (0.5 is the middle)') +
+      range(id + 'VS', W.vs, 0.5, 1.5, 0.01, name + ': its height (the range is the viewer\'s own)') +
+      range(id + 'HS', W.hs, 0.5, 1.5, 0.01, name + ': its width (the range is the viewer\'s own)') +
+      range(id + 'T', W.transparent, 0, 1, 0.01, name + ': how solid its color is (1 in most of the creator\'s presets)') +
+      range(id + 'L', W.luminous, 0, 1, 0.01, name + ': the light it gives off') + '</div>';
+  };
+  const blocks = {
+    types: '<div class="field"><label for="faceCType">' + esc_(W.ctype) + '</label><select id="faceCType" title="The character creator\'s Character Type: one of the face\'s own shapes for this body type. Picking one loads its preset"></select></div>' +
+      '<div class="field"><label for="faceFType">' + esc_(W.ftype) + '</label><select id="faceFType" title="The character creator\'s Face Type: the Character Type\'s five presets. Picking one loads its face">' +
+      [0, 1, 2, 3, 4].map(k => '<option value="' + k + '">Type ' + (k + 1) + '</option>').join('') + '</select></div>',
+    skin: '<div class="field"><label>' + esc_(W.skin) + '</label><div id="skinPal" style="position:relative;touch-action:none;cursor:crosshair" title="The character creator\'s Skin Tone palette: click or drag">' +
+      '<img src="' + esc_(bust(FACE.skin)) + '" alt="" draggable="false" style="display:block;width:100%;height:110px;border-radius:4px">' +
+      '<span id="skinDot" style="position:absolute;width:10px;height:10px;margin:-6px 0 0 -6px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;pointer-events:none"></span></div></div>' +
+      range('skinX', W.x, 0, 255, 1, 'Skin Tone: across the palette') + range('skinY', W.y, 0, 255, 1, 'Skin Tone: down the palette') +
+      range('faceAge', W.age, -1, 1, 0.01, "The character creator's Age: above 0 the face's smoother painted skin, below 0 its lined one (the game's own blend)") +
+      range('faceMuscle', W.muscle, 0, 1, 0.01, "The character creator's Muscle Definition: the face's harder-cut painted skin, at half the value (the game's own blend)"),
+    revert: '<div class="row"><button id="faceRevert" class="btn tiny" title="Load this Character Type and Face Type\'s preset again">Revert to Default</button></div>',
+  };
+  const block = n => n.startsWith('sliders ') ? sliderRows(n.slice(8)) : n.startsWith('makeup ') ? makeup(+n.slice(7)) : blocks[n] || '';
+  const baseRows = [...hunterBody.children];
+  const panes = HUNTER_TABS.map((t, k) => {
+    const pane = document.createElement('div');
+    pane.className = 'htab-pane'; pane.id = 'htabPane' + k; pane.hidden = true;
+    pane.setAttribute('role', 'tabpanel'); pane.setAttribute('aria-labelledby', 'htab' + k);
+    for (const r of t.rows){
+      if (r[0] === '@'){ pane.insertAdjacentHTML('beforeend', block(r.slice(1))); continue; }
+      const el = document.getElementById(r), row = el && (el.closest('.field') || el.closest('.chk'));
+      if (row && row.parentNode === hunterBody) pane.appendChild(row);
+    }
+    return pane;
+  });
+  const strip = document.createElement('div');
+  strip.className = 'htabs'; strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Hunter');
+  strip.innerHTML = HUNTER_TABS.map((t, k) => '<button type="button" class="htab" role="tab" id="htab' + k + '" aria-controls="htabPane' + k +
+    '"' + (t.title ? ' title="' + esc_(t.title) + '"' : '') + '>' + esc_(t.label) + '</button>').join('');
+  hunterBody.append(strip, ...panes);
+  // EACH MAKEUP'S COLOR ROW sits with its Type (Raven, 2026-12-08: "Move make up color selections to where Makeup
+  // options are selected"): the base builds the row (game.js hunterRows), and it is moved here, under the creator's
+  // own word for it. An empty Makeup hides it with its other rows.
+  for (const i of MK){
+    const sel = document.getElementById('mk' + (i + 1) + 'Color'), field = sel && sel.closest('.field');
+    const rows = document.getElementById('mk' + i + 'Rows');
+    if (!field || !rows) continue;
+    const lab = field.querySelector('label');
+    if (lab) for (const n of lab.childNodes) if (n.nodeType === 3 && n.textContent.trim()){ n.textContent = W.color; break; }
+    rows.prepend(field);
+  }
+  for (const el of baseRows) if (el.parentNode === hunterBody) panes[0].appendChild(el);
+  const tabs = [...strip.children];
+  tabs.forEach((b, k) => { b.hidden = !panes[k].children.length; });
+  const showTab = (k, focus) => {
+    tabs.forEach((b, i) => {
+      b.setAttribute('aria-selected', String(i === k)); b.tabIndex = i === k ? 0 : -1;
+      panes[i].hidden = i !== k;
+    });
+    if (focus) tabs[k].focus();
+    try { localStorage.setItem(HUNTER_TAB_KEY, String(k)); } catch (_) {}
+    // a Makeup's grid is only painted while it can be seen
+    for (const i of MK) paintMakeupGrid(i);
+  };
+  strip.addEventListener('click', e => { const b = e.target.closest('.htab'); if (b) showTab(tabs.indexOf(b)); });
+  // the tab strip's own keys: the arrows, Home and End move along the tabs that are shown
+  strip.addEventListener('keydown', e => {
+    const live = tabs.map((b, i) => i).filter(i => !tabs[i].hidden), at = live.indexOf(tabs.indexOf(document.activeElement));
+    const to = { ArrowRight: live[(at + 1) % live.length], ArrowLeft: live[(at - 1 + live.length) % live.length], Home: live[0], End: live[live.length - 1] }[e.key];
+    if (at < 0 || to == null) return;
+    e.preventDefault(); showTab(to, true);
+  });
+  let open = 0;
+  try { open = +localStorage.getItem(HUNTER_TAB_KEY) || 0; } catch (_) {}
+  showTab(tabs[open] && !tabs[open].hidden ? open : tabs.findIndex(b => !b.hidden));
+  faceBuilt = true;
+  const edit = f => { state.chara = charaNow(); f(state.chara); applyChara(); paintFaceValues(); saveState(); };
+  const load = (ct, ft) => { state.chara = presetChara(state.g, ct, ft); paintColourRows(); applyHunterColours(); applyChara(); paintFaceRows(); saveState(); };
+  document.getElementById('faceCType').addEventListener('change', e => load(+e.target.value, charaNow().ft));
+  document.getElementById('faceFType').addEventListener('change', e => load(charaNow().ct, +e.target.value));
+  document.getElementById('faceRevert').addEventListener('click', () => load(charaNow().ct, charaNow().ft));
+  for (const r of FACE_ROWS)
+    document.getElementById('fs' + r.i).addEventListener('input', e => edit(c => { c.sl[r.i] = +e.target.value; }));
+  document.getElementById('skinX').addEventListener('input', e => edit(c => { c.skin[0] = +e.target.value | 0; }));
+  document.getElementById('skinY').addEventListener('input', e => edit(c => { c.skin[1] = +e.target.value | 0; }));
+  document.getElementById('faceAge').addEventListener('input', e => edit(c => { c.age = +e.target.value; }));
+  document.getElementById('faceMuscle').addEventListener('input', e => edit(c => { c.muscle = +e.target.value; }));
+  const pal = document.getElementById('skinPal');
+  const pick = e => {
+    const b = pal.getBoundingClientRect();
+    edit(c => { c.skin = [Math.round(clampN((e.clientX - b.left) / b.width, 0, 1) * 255), Math.round(clampN((e.clientY - b.top) / b.height, 0, 1) * 255)]; });
+  };
+  pal.addEventListener('pointerdown', e => { pal.setPointerCapture(e.pointerId); pick(e); });
+  pal.addEventListener('pointermove', e => { if (pal.hasPointerCapture(e.pointerId)) pick(e); });
+  document.getElementById('lashLen').addEventListener('change', e => edit(c => { c.lash = [1, 2, 3].includes(+e.target.value) ? +e.target.value : 2; }));
+  document.getElementById('browShape').addEventListener('change', e => edit(c => { c.brow = +e.target.value | 0; }));
+  document.getElementById('facialShape').addEventListener('change', e => edit(c => { c.facial = Math.max(1, +e.target.value | 0); }));
+  for (const i of MK){
+    // the picker: open / close the grid; a design picked in an empty Makeup, or in one still at its last design's
+    // usual place, goes to its own usual place (MK_AT)
+    const pick = document.getElementById('mk' + i + 'Pick'), grid = document.getElementById('mk' + i + 'Grid');
+    pick.addEventListener('click', () => {
+      const open = grid.style.display === 'none';
+      grid.style.display = open ? 'grid' : 'none';
+      pick.setAttribute('aria-expanded', String(open));
+      paintMakeupGrid(i);
+    });
+    grid.addEventListener('click', e => {
+      const b = e.target.closest('button[data-n]');
+      if (!b) return;
+      const n = Math.max(1, +b.dataset.n | 0);
+      edit(c => {
+        const m = c.makeup[i], was = mkAt(m[0]);
+        if (n !== 1 && (m[0] === 1 || (m[1] === was[0] && m[2] === was[1]))){ const at = mkAt(n); m[1] = at[0]; m[2] = at[1]; }
+        m[0] = n;
+      });
+    });
+    [['V', 1], ['H', 2], ['VS', 3], ['HS', 4], ['T', 7], ['L', 8]].forEach(([s, k]) =>
+      document.getElementById('mk' + i + s).addEventListener('input', e => edit(c => { c.makeup[i][k] = +e.target.value; })));
+  }
+}
+function paintFaceValues(){
+  const c = charaNow();
+  if (!c || !faceBuilt) return;
+  const put = (id, v, text) => { const el = document.getElementById(id); el.value = String(v); document.getElementById(id + 'V').textContent = text; };
+  for (const r of FACE_ROWS) put('fs' + r.i, c.sl[r.i], (+c.sl[r.i]).toFixed(2));
+  put('skinX', c.skin[0], String(c.skin[0])); put('skinY', c.skin[1], String(c.skin[1]));
+  put('faceAge', c.age, c.age.toFixed(2)); put('faceMuscle', c.muscle, c.muscle.toFixed(2));
+  // the dot sits where the shader reads the map: it never reads the first tenth each way
+  const dot = document.getElementById('skinDot');
+  dot.style.left = (skinAt(c.skin[0]) * 100) + '%'; dot.style.top = (skinAt(c.skin[1]) * 100) + '%';
+  dot.style.background = skinHex(c.skin) || 'transparent';
+  document.getElementById('lashLen').value = String(c.lash);
+  document.getElementById('browShape').value = String(c.brow);
+  document.getElementById('facialShape').value = String(c.facial);
+  for (const i of MK){
+    const m = c.makeup[i];
+    const th = document.getElementById('mk' + i + 'Thumb'), url = paintThumb(m[0]);
+    th.style.backgroundImage = url ? "url('" + url + "')" : 'none';
+    document.getElementById('mk' + i + 'Name').textContent = numLabel(m[0]) + (m[0] !== 1 && !FACE.paints.includes(m[0]) ? ' (draws nothing)' : '');
+    // an empty Makeup shows no rows: there is nothing for them to move
+    document.getElementById('mk' + i + 'Rows').hidden = m[0] === 1;
+    paintMakeupGrid(i);
+    [['V', 1], ['H', 2], ['VS', 3], ['HS', 4], ['T', 7], ['L', 8]].forEach(([s, k]) => put('mk' + i + s, m[k], (+m[k]).toFixed(2)));
+  }
+}
+// the selects and each slider's limits for the hunter's body type and Character Type, then the values
+function paintFaceRows(){
+  const c = charaNow();
+  if (!c || !faceBuilt) return;
+  const types = FACE.types[state.g];
+  const ct = document.getElementById('faceCType');
+  ct.innerHTML = types.map((t, i) => '<option value="' + i + '">Type ' + pad2(i + 1) + '</option>').join('');
+  ct.value = String(c.ct);
+  document.getElementById('faceFType').value = String(c.ft);
+  const lim = FACE.limits[types[c.ct].preset];
+  for (const r of FACE_ROWS){
+    const el = document.getElementById('fs' + r.i), l = lim[r.i] || [-1, 1], v = c.sl[r.i];
+    // a saved value outside the limits widens its own row, never moves
+    el.min = String(Math.min(l[0], v)); el.max = String(Math.max(l[1], v));
+    el.disabled = !(+el.max > +el.min);
+    el.closest('.field').classList.toggle('off', el.disabled);
+  }
+  // Brow Shape: the eyebrow map's designs (1-16 its first set, then its second); Facial Hair Shape and each Makeup's
+  // Type: the numbers of their maps that hold a design (1 = the empty first cell)
+  fillNums('browShape', Array.from({ length: FACE.brows }, (_, k) => k + 1), c.brow, n => 'Type ' + pad2(n));
+  fillNums('facialShape', FACE.beards, c.facial, numLabel);
+  for (const i of MK){
+    for (const [s, k] of [['VS', 3], ['HS', 4]]){
+      const el = document.getElementById('mk' + i + s), v = c.makeup[i][k];
+      el.min = String(Math.min(0.5, v)); el.max = String(Math.max(1.5, v));
+    }
+  }
+  paintFaceValues();
+}
+buildHunterTabs();
+// the makeup map's pixels, for the pickers' pictures
+if (FACE && FACE.maps && FACE.maps.paint){
+  const im = new Image();
+  im.onload = () => {
+    const cv = document.createElement('canvas');
+    cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(im, 0, 0);
+    paintPix = cx.getImageData(0, 0, cv.width, cv.height);
+    paintFaceValues();
+  };
+  im.onerror = () => noteError('the makeup map did not load');
+  im.src = bust(FACE.maps.paint);
+}
+// the skin tone map's pixels (the Skin Tone is one of them)
+if (FACE && FACE.skin){
+  const im = new Image();
+  im.onload = () => {
+    const cv = document.createElement('canvas');
+    cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(im, 0, 0);
+    skinPal = cx.getImageData(0, 0, cv.width, cv.height);
+    applyChara(); paintFaceRows();
+  };
+  im.onerror = () => noteError('the skin tone map did not load');
+  im.src = bust(FACE.skin);
+}
 // the Hunter panel's selects from the hunter's state
 function paintHunterRows(){
   document.getElementById('genderSel').value = state.g;
@@ -654,10 +1166,10 @@ function paintHunterRows(){
   const chars = DATA.chars[state.g];
   state.hair = Math.min(state.hair, chars.hair.length - 1);
   document.getElementById('hairStyle').value = String(state.hair);
-  document.getElementById('hairUnder').value = String(state.hairUnder);
+  paintFaceRows();
   paintColourRows();
   rebuildPoseList();
-  // no motions are read: the Pose row has only Bind Pose, so it is not shown
+  // a build without motions has only Bind Pose: the row is not shown
   poseSel.closest('.field').hidden = adapter.poseOptions().length === 0;
 }
 // THE HUNTER'S POSE (the Hunter panel's Pose select, GU's): every list's whole-body motions (adapter.js poseOptions);
@@ -685,6 +1197,8 @@ async function onPoseChange(){
 }
 async function setGender(g){
   if (g !== 'f' && g !== 'm') return;
+  // the other body type's Character Types are other faces with other limits: its preset of the same two places
+  if (state.chara && g !== state.g) state.chara = presetChara(g, state.chara.ct, state.chara.ft);
   state.g = g;
   // a record the other body cannot wear comes off (paintArmorSelects); the face and hair keep their index
   paintArmorSelects(); paintHunterRows(); buildStanceList();
@@ -1291,6 +1805,7 @@ bankHunter(); paintHunters(); saveState();   // the hunter on screen into its sl
 document.dispatchEvent(new Event('viewer-ready'));   // the side panels unlock (base/ui/shell.js)
 
 Object.assign(window.__view, { DATA, WEAPONS, state, mounted, scene, camera, controls, world, pose, refresh, frameAll,
+                  hairRule, hairDev: async r => { hairDevRule = r || null; await refresh(); },
                   playPose, applyAllColours, renderer, setFocal, setFov, lookState, restoreLook, currentSet, applySet,
                   pigPanel, armorPanel, hunterPanel, animPanel, camPanel, camBar, lightPanel, fxPanel, guildPanel, saveOpen,
                   weaponPanel, slotPigment, pigmentOf, tick: stepFigure, dev: devWear, renderFrame,

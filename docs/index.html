@@ -7,6 +7,19 @@
 <link rel="icon" href="assets/MH4G-Binoculars_Icon_White.png?v=1">
 <!-- the shared viewer base's stylesheet (docs/base/ui/base.css; the plan: C:\Coding Repos\VIEWER-BASE-PLAN.md) -->
 <link rel="stylesheet" href="base/ui/base.css?v=2">
+<style>
+/* THE HUNTER PANEL'S TABS (docs/app.js buildHunterTabs, game.js hunterTabs): this app's own, not the shared base's.
+   Three to a row, the creator's twelve categories in four rows (a label too long for its third wraps); the selected one is the family's selected button
+   (base.css .btn.accent.on: the theme's deep shade, a white edge, a bold label). */
+.htabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-bottom:4px}
+.htab{background:#ffffff14;color:var(--text-hint);border:1px solid var(--line);border-radius:6px;
+  padding:5px 2px;font:inherit;font-size:11px;line-height:1.15;cursor:pointer;min-width:0;text-align:center}
+.htab:hover{background:#ffffff24;color:var(--text)}
+.htab[aria-selected="true"]{background:var(--hover);border-color:#fff;color:#fff;font-weight:600}
+.htab:focus-visible{outline:2px solid var(--accent-hover);outline-offset:1px}
+.htab-pane{display:flex;flex-direction:column;gap:6px}
+.htab-pane[hidden],.htab[hidden]{display:none}
+</style>
 </head>
 <body>
 <div id="app">
@@ -17,7 +30,7 @@
     <button id="saveBtn"   class="btn tiny" title="Save the current set">Save</button>
     <button id="saveAsBtn" class="btn tiny" title="Save the current set to a new file">Save As&hellip;</button>
     <button id="openBtn"   class="btn tiny" title="Open a saved set">Open</button>
-    <button id="resetBtn"  class="btn tiny cta" title="Restore the defaults for the hunter on screen: no armor, the first face and hairstyle, the Studio lighting and no effects; its gender is kept">Reset</button>
+    <button id="resetBtn"  class="btn tiny cta" title="Restore the defaults for the hunter on screen: no armor, its gender's first Character Type and first hairstyle, the Studio lighting and no effects; its gender is kept">Reset</button>
     <input type="file" id="importFile" accept=".json" style="display:none">
     <button id="aboutBtn" class="icon-btn" title="About" aria-label="About">&#9432;</button>
     <button id="themeBtn" class="icon-btn" title="Settings" aria-label="Settings">&#9881;</button>
@@ -30,6 +43,8 @@
       <div id="paneHunter">
       <!-- Hunter Slots, Armor Pieces, Pigment, Weapon, Hunter and Guild Info: the shared base builds them (base/ui/hunter-tab.js) -->
       <div id="hunterTab"></div>
+
+      <!-- the character creator's face rows sit in the Hunter panel's tabs (docs/app.js buildHunterTabs): no Face panel -->
 
       <section class="panel" id="animPanel" data-open="false">
         <button class="panel-head">Animation <span class="chev">&#9662;</span></button>
@@ -224,7 +239,7 @@
     <p>Anthropic's <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> was used for decoding the game files, extracting assets, code generation and code assistance. <strong>However, this app was manually reviewed, tested, validated and revised by me.</strong></p>
 
     <h3>What you are looking at</h3>
-    <p>A first, basic version, in the bind pose. Each armor piece is its own model in the game; the names, the rarity and which gender wears a piece come from the game's own armor table and text. Which model a piece draws is worked out from the game's data, not read from a table (the game files hold none): a piece whose model could not be worked out is left out of the lists, never shown under a guessed model. An empty chest, arms, waist or legs slot shows the innerwear. The face is the game's one hunter face as modelled: the character creator's face shapes, eyebrows, facial hair, makeup and skin tone are not read yet. Hairstyles are the game's own models, in file order. Hair Color and Pupil Color are the character creator's own rows; their Default is the material file's own color (white hair), since the creator's presets are not read. How each helm tucks or hides each hairstyle is not decoded: Hair Under Helm is this viewer's own switch. Armor Pigment: each piece has a color mask with a red and a green region and two colors of its own; a pigment here changes the red region, which is an inference, and Dye mask shows both regions. Not in this version: motions and poses, weapons, layered-only names, the Guild Card. MH Rise's shading is not reproduced: each material shows its color and normal maps under the viewer's own lighting.</p>
+    <p>A first, basic version. Each armor piece is its own model in the game; the names, the rarity and which gender wears a piece come from the game's own armor table and text. Which model a piece draws is worked out from the game's data, not read from a table (the game files hold none): a piece whose model could not be worked out is left out of the lists, never shown under a guessed model. An empty chest, arms, waist or legs slot shows the innerwear. The face is the game's one hunter face with the character creator's own rows, in the Hunter panel's tabs, which are the creator's own menu (Basic Settings, Face Shape, Skin, Hairstyle, Eyebrows, Eyes, Nose, Mouth, Facial Hair, Makeup 1 to 3): Character Type and Face Type, the face-shape, nose and lip sliders, Skin Tone, Age, Muscle Definition, eyebrows, eyelashes, facial hair and three makeups. The values, the sliders' limits and the face's shapes are the game's, and so is how the face is colored: the rules are read from the game's own face shader (how Age and Muscle Definition blend the face's four painted skins, and where the skin tone, each makeup, the eyebrows and the facial hair land). Worked out, not read: that a slider's value is its shape's weight, which number a row's choice becomes, and a makeup's size (set by fit: the lip designs on the lips, the eyeliner on the eyelids). A makeup is picked from the game's own designs, or left at None. Not drawn yet: the brow, eye and mouth sliders the game moves by bones; a makeup's Glossy and Metallic are not offered. Hairstyles are the game's own 62 models, in file order; both genders wear all of them. Hair Color, Pupil Color and the face's other colors are the character creator's own rows; their Default is the loaded Character Type and Face Type's own. Poses are the hunter's own motions from the game: the hub's motion lists, the equipment preview, the save select and the character creator, listed by the game's own list and number because the game shows no names for them here; the forearm, wrist and thigh twist the game adds on top of a motion is not reproduced, and neither are facial expressions. Under a helm the head is drawn as that helm's own data says, with no switch of the viewer's own: a helm or mask that closes over the whole head draws no head under it, neither face nor hair, and any other helm hides the hairstyle or presses it down, hairstyle by hairstyle; what that data means is worked out, not read. The head under the hair is painted in the hair's color, as the game's face shader does from the hairstyle's own map, so no bare skin shows where a helm presses the hair flat. Not understood yet, and not acted on: one more number and flag of a helm's hairstyle data, which very likely make fuller hair fit a helm that closes over the crown, so some hairstyles still stand through the top of such a helm. A hairstyle's tail or ornament has no data of its own: it is drawn with its hairstyle, in its rest pose (the hair's physics are not run), and can cross a helm. The six character head pieces (Fiorayne Face and the like) come with that character's own face, drawn in place of the hunter's. Armor Pigment: each piece has a color mask with a red and a green region and two colors of its own; a pigment here changes the red region, which is an inference, and Dye mask shows that region in magenta over grey. Not in this version: weapons and their motions, layered-only names, the Guild Card. The colors follow the game's own shaders (armor and its two dye regions, skin, hair, eyes, the face); its lighting, gloss, metal and glow are not reproduced: each material shows its color and normal maps under the viewer's own lighting.</p>
 
     <h3>Tools used to build this</h3>
     <ul class="app-links">
@@ -261,7 +276,7 @@
 
 <!-- the game (docs/game.js), then the shared Hunter tab and the shell (theme, view preferences, modals, accordion),
      classic scripts, so the theme and the panels are in place before the first paint -->
-<script src="game.js?v=8"></script>
+<script src="game.js?v=19"></script>
 <script src="base/ui/hunter-tab.js?v=2"></script>
 <script src="base/ui/shell.js?v=2"></script>
 <script type="importmap">
@@ -271,6 +286,6 @@
 }}
 </script>
 
-<script type="module" src="app.js?v=15"></script>
+<script type="module" src="app.js?v=34"></script>
 </body>
 </html>
